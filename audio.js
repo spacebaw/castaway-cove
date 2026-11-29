@@ -143,8 +143,32 @@
     }
 
     playBite() {
-      this.tone(620, 0.08, "triangle", 0.16, 0, 880);
-      this.tone(880, 0.13, "triangle", 0.16, 0.09, 1080);
+      this.noise(0.14, 0.16, 1500, 0);
+      this.tone(520, 0.08, "sawtooth", 0.13, 0, 820);
+      this.tone(860, 0.14, "triangle", 0.16, 0.08, 1120);
+    }
+
+    playNibble() {
+      this.tone(360, 0.05, "sine", 0.08, 0, 290);
+    }
+
+    playReelTick(tension = 0) {
+      const f = 420 + tension * 520;
+      this.tone(f, 0.032, tension > 0.72 ? "sawtooth" : "triangle", 0.065, 0, f * 1.15);
+    }
+
+    playFishThrash() {
+      this.noise(0.2, 0.17, 1300, 0);
+      this.tone(210, 0.14, "sawtooth", 0.1, 0, 120);
+    }
+
+    playLineSnap() {
+      this.tone(1100, 0.07, "sawtooth", 0.18, 0, 180);
+      this.noise(0.16, 0.18, 2200, 0.02);
+    }
+
+    playHitMarker() {
+      this.tone(980, 0.035, "square", 0.09, 0, 1450);
     }
 
     playCatch() {
