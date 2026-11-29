@@ -112,8 +112,17 @@
     }
 
     playChop() {
-      this.noise(0.08, 0.16, 1200, 0);
-      this.tone(155, 0.09, "square", 0.12, 0, 62);
+      this.noise(0.09, 0.2, 1300, 0);
+      this.tone(145, 0.1, "square", 0.14, 0, 56);
+    }
+
+    playSwing() {
+      this.noise(0.11, 0.12, 1600, 0);
+      this.tone(240, 0.09, "triangle", 0.08, 0, 110);
+    }
+
+    playSwap() {
+      this.tone(320, 0.05, "triangle", 0.08, 0, 440);
     }
 
     playLeaf() {
