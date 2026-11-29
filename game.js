@@ -1,11 +1,11 @@
-// Castaway Cove: First Night
-// Mature action-survival 2D island adventure with playable NYC flight crash intro & 360-degree coastal fishing
+// Castaway Cove: First Night — Graphic Novel / Comic Survival Edition
+// Hand-inked island & NYC art assets, pixel-calibrated 360° shoreline fishing, playable NYC flight crash intro
 
 (function () {
   const canvas = document.getElementById("game-canvas");
   const ctx = canvas.getContext("2d");
   const W = canvas.width;   // 1120
-  const H = canvas.height;  // 660
+  const H = canvas.height;  // 625
 
   const sfx = new window.SoundFX();
 
@@ -26,6 +26,8 @@
     hungerHint: document.getElementById("hunger-hint"),
     toolAxe: document.getElementById("tool-axe"),
     toolRod: document.getElementById("tool-rod"),
+    phaseLabel: document.getElementById("phase-label"),
+    phaseDialSvg: document.querySelector(".phase-dial-svg"),
     invWood: document.getElementById("inv-wood"),
     invLeaves: document.getElementById("inv-leaves"),
     invRope: document.getElementById("inv-rope"),
@@ -39,15 +41,112 @@
     toastContainer: document.getElementById("toast-container"),
   };
 
-  // --- Terrain & World Geometry Helpers ---
+  // --- Graphic Novel Image Assets ---
+  const assets = {
+    island: new Image(),
+    islandReady: false,
+    nyc: new Image(),
+    nycReady: false,
+  };
+
+  // Pixel-calibrated terrain grid sampled directly from assets/island_map.jpg (1/4 scale = 280x156)
+  const GRID_SCALE = 4;
+  const GW = Math.ceil(W / GRID_SCALE);
+  const GH = Math.ceil(H / GRID_SCALE);
+  let terrainGrid = null; // Uint8Array: 0=deep, 1=shallow, 2=land
+
+  function buildTerrainMaskFromImage(img) {
+    const off = document.createElement("canvas");
+    off.width = GW;
+    off.height = GH;
+    const octx = off.getContext("2d", { willReadFrequently: true });
+    octx.drawImage(img, 0, 0, GW, GH);
+    const data = octx.getImageData(0, 0, GW, GH).data;
+
+    const rawWater = new Uint8Array(GW * GH); // 1 = water/foam, 0 = land
+    for (let y = 0; y < GH; y++) {
+      for (let x = 0; x < GW; x++) {
+        const idx = (y * GW + x) * 4;
+        const r = data[idx];
+        const g = data[idx + 1];
+        const b = data[idx + 2];
+
+        // Painted ocean & turquoise lagoon are distinctly blue/teal-dominant; surf foam is bright white
+        const isBlueTealWater = b > r + 14 && g > r + 8;
+        const isWhiteSurf = r > 218 && g > 224 && b > 224;
+        // Outside edges are always ocean
+        const isOuterBorder = x < 8 || x > GW - 8 || y < 6 || y > GH - 6;
+
+        if (isOuterBorder || isBlueTealWater || isWhiteSurf) {
+          rawWater[y * GW + x] = 1;
+        }
+      }
+    }
+
+    // Classify shallow wading rim: water pixels within 3 cells (~12px) of land
+    const grid = new Uint8Array(GW * GH);
+    for (let y = 0; y < GH; y++) {
+      for (let x = 0; x < GW; x++) {
+        const i = y * GW + x;
+        if (rawWater[i] === 0) {
+          grid[i] = 2; // land
+          continue;
+        }
+        let nearLand = false;
+        for (let dy = -3; dy <= 3 && !nearLand; dy++) {
+          const ny = y + dy;
+          if (ny < 0 || ny >= GH) continue;
+          for (let dx = -3; dx <= 3; dx++) {
+            const nx = x + dx;
+            if (nx < 0 || nx >= GW) continue;
+            if (rawWater[ny * GW + nx] === 0) {
+              nearLand = true;
+              break;
+            }
+          }
+        }
+        grid[i] = nearLand ? 1 : 0; // 1 = shallow wading edge, 0 = deep water
+      }
+    }
+    terrainGrid = grid;
+  }
+
+  assets.island.onload = () => {
+    assets.islandReady = true;
+    try {
+      buildTerrainMaskFromImage(assets.island);
+    } catch (_) {
+      terrainGrid = null;
+    }
+  };
+  assets.island.src = "assets/island_map.jpg";
+
+  assets.nyc.onload = () => {
+    assets.nycReady = true;
+  };
+  assets.nyc.src = "assets/nyc_backdrop.jpg";
+
+  // --- World Landmarks Calibrated Directly to assets/island_map.jpg (1120x625) ---
+  const PIER = { x: 646, y: 292, w: 98, h: 42 };
+  const PLANE_WRECK = { x: 332, y: 472, r: 34 };
+  const DISTRESS_FLARE = { x: 410, y: 502 };
+
+  // Steep volcanic mountain peaks & jagged coastal cliffs painted on island_map.jpg
+  const CLIFF_BARRIERS = [
+    { x: 200, y: 315, r: 44 },
+    { x: 268, y: 235, r: 52 },
+    { x: 368, y: 138, r: 64 },
+    { x: 478, y: 136, r: 56 },
+    { x: 545, y: 128, r: 44 },
+    { x: 858, y: 178, r: 46 },
+    { x: 850, y: 442, r: 42 },
+  ];
+
   function ellipseVal(x, y, cx, cy, rx, ry) {
     const dx = (x - cx) / rx;
     const dy = (y - cy) / ry;
     return dx * dx + dy * dy;
   }
-
-  const PIER = { x: 642, y: 316, w: 94, h: 48 };
-  const PLANE_WRECK = { x: 328, y: 538, r: 34 };
 
   function isOnPier(x, y, pad = 0) {
     return (
@@ -58,39 +157,41 @@
     );
   }
 
+  // Fallback analytic terrain if image hasn't loaded yet
+  function getFallbackTerrainAt(x, y) {
+    if (isOnPier(x, y, 2)) return "pier";
+    const lag = ellipseVal(x, y, 830, 315, 168, 122);
+    if (lag < 0.72) return "deep";
+    const main = ellipseVal(x, y, 470, 330, 360, 230);
+    if (lag < 1.0 && main < 1.15) return "shallow";
+    if (main < 0.96) return "land";
+    if (main < 1.08) return "shallow";
+    return "deep";
+  }
+
   function getTerrainAt(x, y) {
     if (isOnPier(x, y, 2)) return "pier";
+    if (!terrainGrid) return getFallbackTerrainAt(x, y);
 
-    const lag = ellipseVal(x, y, 882, 340, 198, 146);
-    if (lag < 0.72) return "deep";
-
-    const main = ellipseVal(x, y, 470, 336, 392, 246);
-    const northArm = ellipseVal(x, y, 735, 170, 165, 86);
-    const southArm = ellipseVal(x, y, 745, 506, 175, 86);
-    const land = Math.min(main, northArm, southArm);
-
-    if (lag < 1.0 && land < 1.15) return "shallow";
-    if (lag < 0.92) return "deep";
-
-    if (land < 0.64) return "grass";
-    if (land < 0.98) return "sand";
-    if (land < 1.10) return "shallow";
+    const gx = Math.max(0, Math.min(GW - 1, Math.floor(x / GRID_SCALE)));
+    const gy = Math.max(0, Math.min(GH - 1, Math.floor(y / GRID_SCALE)));
+    const val = terrainGrid[gy * GW + gx];
+    if (val === 2) return "land";
+    if (val === 1) return "shallow";
     return "deep";
   }
 
   function isWalkable(x, y) {
-    if (x < 35 || x > W - 35 || y < 35 || y > H - 35) return false;
+    if (x < 30 || x > W - 30 || y < 30 || y > H - 30) return false;
     const t = getTerrainAt(x, y);
-    return t === "grass" || t === "sand" || t === "pier" || t === "shallow";
+    return t === "land" || t === "pier" || t === "shallow";
   }
 
-  // 360-degree shoreline fishing detector!
-  // Returns { bobberX, bobberY, dirX, dirY, onPier } if player is near any coastal water
+  // 360-degree shoreline fishing detector calibrated directly to the painted coastline!
   function findWaterCastTarget(px, py, facingX, facingY) {
     const onPier = isOnPier(px, py, 6);
     const faceAngle = Math.atan2(facingY || 0, facingX || 1);
 
-    // Sample angles prioritizing the player's facing direction, then sweeping 360°
     const candidateAngles = [
       faceAngle,
       faceAngle + 0.35,
@@ -110,20 +211,19 @@
       const dx = Math.cos(a);
       const dy = Math.sin(a);
 
-      // Must have water nearby (within 46px) and open water where bobber lands (68px or 54px near canvas edges)
-      const nearX = px + dx * 44;
-      const nearY = py + dy * 44;
+      const nearX = px + dx * 42;
+      const nearY = py + dy * 42;
       const tNear = getTerrainAt(nearX, nearY);
       if (tNear !== "shallow" && tNear !== "deep") continue;
 
       let chosenX = null;
       let chosenY = null;
-      for (const dist of [74, 58]) {
+      for (const dist of [74, 56]) {
         const fx = px + dx * dist;
         const fy = py + dy * dist;
         if (fx >= 16 && fx <= W - 16 && fy >= 16 && fy <= H - 16) {
           const tFar = getTerrainAt(fx, fy);
-          if (tFar === "deep" || (dist === 58 && tFar === "shallow")) {
+          if (tFar === "deep" || (dist === 56 && tFar === "shallow")) {
             chosenX = fx;
             chosenY = fy;
             break;
@@ -149,62 +249,6 @@
     return best;
   }
 
-  // --- Static Island Environment Details ---
-  const PEBBLES = [
-    { x: 375, y: 515, r: 3.5, c: "#6b5d4c" },
-    { x: 468, y: 548, r: 4, c: "#7d6d5a" },
-    { x: 245, y: 472, r: 3.2, c: "#6b5d4c" },
-    { x: 640, y: 532, r: 4.5, c: "#5a6369" },
-    { x: 682, y: 492, r: 3.6, c: "#6b5d4c" },
-    { x: 660, y: 175, r: 4.2, c: "#5a6369" },
-    { x: 168, y: 425, r: 3.8, c: "#7d6d5a" },
-    { x: 120, y: 315, r: 4, c: "#5a6369" },
-    { x: 408, y: 105, r: 4.2, c: "#5a6369" },
-  ];
-
-  const GROUND_FERNS = [
-    { x: 285, y: 260, r: 8 },
-    { x: 318, y: 225, r: 7 },
-    { x: 405, y: 215, r: 9 },
-    { x: 488, y: 212, r: 8 },
-    { x: 560, y: 315, r: 7 },
-    { x: 565, y: 382, r: 9 },
-    { x: 268, y: 388, r: 8 },
-    { x: 380, y: 418, r: 7 },
-    { x: 495, y: 415, r: 8 },
-    { x: 600, y: 262, r: 9 },
-  ];
-
-  const ROCKS = [
-    { x: 148, y: 282, r: 23 },
-    { x: 455, y: 118, r: 21 },
-    { x: 652, y: 502, r: 20 },
-    { x: 205, y: 446, r: 19 },
-    { x: 765, y: 138, r: 22 },
-  ];
-
-  const SCENIC_PALMS = [
-    { x: 132, y: 365, scale: 0.94 },
-    { x: 172, y: 180, scale: 0.9 },
-    { x: 575, y: 122, scale: 0.92 },
-    { x: 805, y: 158, scale: 0.86 },
-    { x: 810, y: 525, scale: 0.9 },
-  ];
-
-  // NYC Skyline data for the Takeoff sequence
-  const NYC_BUILDINGS = [
-    { x: 40, w: 48, h: 165, spire: false },
-    { x: 96, w: 62, h: 245, spire: true, style: "wtc" },
-    { x: 168, w: 44, h: 140, spire: false },
-    { x: 220, w: 54, h: 190, spire: false },
-    { x: 284, w: 56, h: 268, spire: true, style: "empire" },
-    { x: 350, w: 46, h: 155, spire: false },
-    { x: 406, w: 50, h: 220, spire: true, style: "chrysler" },
-    { x: 466, w: 60, h: 170, spire: false },
-    { x: 536, w: 44, h: 130, spire: false },
-    { x: 590, w: 54, h: 180, spire: false },
-  ];
-
   // --- Game State Factory ---
   let state = null;
   const keys = {};
@@ -215,11 +259,9 @@
       phase: "takeoff", // "takeoff" | "storm" | "descent" | "crash"
       elapsed: 0,
       scrollX: 0,
-      planeX: 165,
-      planeY: 468,
-      planeVX: 0,
-      planeVY: 0,
-      pitch: -0.18,
+      planeX: 170,
+      planeY: 425,
+      pitch: -0.15,
       engineIntegrity: 100,
       engineSmoking: false,
       hitCooldown: 0,
@@ -229,15 +271,15 @@
       islandX: W + 240,
       stormCells: [],
       spawnTimer: 0.9,
-      rain: Array.from({ length: 85 }, () => ({
+      rain: Array.from({ length: 90 }, () => ({
         x: Math.random() * W,
         y: Math.random() * H,
         len: 14 + Math.random() * 14,
-        speed: 480 + Math.random() * 240,
+        speed: 490 + Math.random() * 230,
       })),
       smokePuffs: [],
       sparks: [],
-      statusBanner: "DEPARTING JFK // NEW YORK CITY",
+      statusBanner: "FLIGHT 407 // DEPARTING NEW YORK CITY",
     };
   }
 
@@ -252,9 +294,9 @@
       flight: createFlightState(),
 
       player: {
-        x: 424,
-        y: 520,
-        r: 15,
+        x: 454,
+        y: 456,
+        r: 14,
         facingX: 0,
         facingY: -1,
         walkPhase: 0,
@@ -294,19 +336,19 @@
       },
 
       stations: {
-        crate: { x: 348, y: 356, r: 22, opened: false },
-        craftBench: { x: 352, y: 274, r: 22 },
+        crate: { x: 446, y: 274, r: 22, opened: false },
+        craftBench: { x: 594, y: 344, r: 22 },
         campfire: {
-          x: 446,
-          y: 344,
+          x: 520,
+          y: 308,
           r: 22,
           cooking: false,
           cookProgress: 0,
           cookDuration: 3.4,
         },
         shelter: {
-          x: 524,
-          y: 266,
+          x: 598,
+          y: 248,
           r: 30,
           built: false,
           building: false,
@@ -317,64 +359,64 @@
 
       fishing: {
         active: false,
-        phase: "idle", // "waiting" | "biting"
+        phase: "idle",
         timer: 0,
         biteWindow: 2.6,
-        bobberX: 805,
-        bobberY: 340,
+        bobberX: 790,
+        bobberY: 312,
         dirX: 1,
         dirY: 0,
         ripplePhase: 0,
       },
 
+      // Harvestable inked palm trees placed cleanly around clearing perimeter
       trees: [
-        { id: "t1", x: 190, y: 340, r: 18, harvested: false, shake: 0 },
-        { id: "t2", x: 235, y: 215, r: 18, harvested: false, shake: 0 },
-        { id: "t3", x: 365, y: 156, r: 18, harvested: false, shake: 0 },
-        { id: "t4", x: 505, y: 154, r: 18, harvested: false, shake: 0 },
-        { id: "t5", x: 635, y: 168, r: 18, harvested: false, shake: 0 },
+        { id: "t1", x: 356, y: 354, r: 17, harvested: false, shake: 0 },
+        { id: "t2", x: 404, y: 228, r: 17, harvested: false, shake: 0 },
+        { id: "t3", x: 514, y: 210, r: 17, harvested: false, shake: 0 },
+        { id: "t4", x: 642, y: 196, r: 17, harvested: false, shake: 0 },
+        { id: "t5", x: 716, y: 162, r: 17, harvested: false, shake: 0 },
       ],
 
+      // Weathered hand-inked driftwood logs along beaches
       driftwood: [
-        { id: "d1", x: 236, y: 496, r: 16, rot: -0.25, harvested: false },
-        { id: "d2", x: 562, y: 512, r: 16, rot: 0.3, harvested: false },
-        { id: "d3", x: 728, y: 472, r: 16, rot: -0.4, harvested: false },
-        { id: "d4", x: 714, y: 204, r: 16, rot: 0.45, harvested: false },
+        { id: "d1", x: 258, y: 426, r: 16, rot: -0.3, harvested: false },
+        { id: "d2", x: 522, y: 504, r: 16, rot: 0.2, harvested: false },
+        { id: "d3", x: 670, y: 446, r: 16, rot: -0.35, harvested: false },
+        { id: "d4", x: 676, y: 228, r: 16, rot: 0.4, harvested: false },
       ],
 
+      // Lush hand-inked palm fern clusters
       leafPlants: [
-        { id: "l1", x: 258, y: 308, r: 18, harvested: false },
-        { id: "l2", x: 298, y: 188, r: 18, harvested: false },
-        { id: "l3", x: 446, y: 180, r: 18, harvested: false },
-        { id: "l4", x: 598, y: 214, r: 18, harvested: false },
-        { id: "l5", x: 604, y: 432, r: 18, harvested: false },
-        { id: "l6", x: 316, y: 448, r: 18, harvested: false },
+        { id: "l1", x: 368, y: 294, r: 17, harvested: false },
+        { id: "l2", x: 458, y: 218, r: 17, harvested: false },
+        { id: "l3", x: 576, y: 204, r: 17, harvested: false },
+        { id: "l4", x: 626, y: 392, r: 17, harvested: false },
+        { id: "l5", x: 468, y: 406, r: 17, harvested: false },
+        { id: "l6", x: 704, y: 402, r: 17, harvested: false },
       ],
 
-      // Sleek predator sharks patrolling the lagoon & outer coast
+      // Bold hand-inked sharks patrolling the turquoise lagoon & outer twilight ocean
       sharks: [
-        { cx: 885, cy: 340, rx: 86, ry: 72, angle: 0.4, speed: 0.68, size: 1.08, x: 960, y: 340, dir: 0 },
-        { cx: 812, cy: 250, rx: 78, ry: 34, angle: 2.3, speed: -0.84, size: 0.92, x: 760, y: 250, dir: 0 },
-        { cx: 816, cy: 428, rx: 80, ry: 34, angle: 4.5, speed: 0.8, size: 0.95, x: 840, y: 428, dir: 0 },
-        { cx: 95, cy: 555, rx: 75, ry: 36, angle: 1.1, speed: 0.62, size: 0.95, x: 110, y: 555, dir: 0 },
+        { cx: 815, cy: 316, rx: 68, ry: 56, angle: 0.4, speed: 0.68, size: 1.05, x: 870, y: 316, dir: 0 },
+        { cx: 778, cy: 256, rx: 56, ry: 25, angle: 2.3, speed: -0.82, size: 0.9, x: 740, y: 256, dir: 0 },
+        { cx: 786, cy: 374, rx: 58, ry: 25, angle: 4.4, speed: 0.78, size: 0.92, x: 800, y: 374, dir: 0 },
+        { cx: 145, cy: 486, rx: 56, ry: 28, angle: 1.1, speed: 0.64, size: 0.94, x: 160, y: 486, dir: 0 },
       ],
 
-      // Ambient lagoon & coastal fish
       lagoonFish: [
-        { cx: 815, cy: 332, rx: 40, ry: 22, angle: 0.0, speed: 1.35, color: "#79c7d9" },
-        { cx: 865, cy: 375, rx: 52, ry: 26, angle: 2.1, speed: -1.1, color: "#d9a05b" },
-        { cx: 830, cy: 295, rx: 36, ry: 18, angle: 4.2, speed: 1.5, color: "#7ac7a6" },
-        { cx: 920, cy: 315, rx: 45, ry: 30, angle: 1.2, speed: 1.0, color: "#79c7d9" },
-        { cx: 470, cy: 616, rx: 64, ry: 16, angle: 0.7, speed: 1.15, color: "#7ac7a6" },
-        { cx: 340, cy: 58, rx: 58, ry: 14, angle: 3.0, speed: -1.2, color: "#79c7d9" },
+        { cx: 785, cy: 310, rx: 38, ry: 20, angle: 0.0, speed: 1.35, color: "#9ee8f0" },
+        { cx: 830, cy: 348, rx: 44, ry: 24, angle: 2.1, speed: -1.1, color: "#f0b468" },
+        { cx: 798, cy: 274, rx: 32, ry: 16, angle: 4.2, speed: 1.5, color: "#9ee8f0" },
+        { cx: 475, cy: 584, rx: 56, ry: 14, angle: 0.8, speed: 1.15, color: "#9ee8f0" },
       ],
 
       particles: [],
       floatingTexts: [],
       ripples: [],
-      embers: Array.from({ length: 20 }, (_, i) => ({
-        x: 190 + ((i * 97) % 520),
-        y: 140 + ((i * 73) % 380),
+      embers: Array.from({ length: 22 }, (_, i) => ({
+        x: 240 + ((i * 97) % 520),
+        y: 160 + ((i * 73) % 340),
         phase: i * 1.1,
         r: 18 + (i % 4) * 9,
       })),
@@ -383,7 +425,7 @@
     };
   }
 
-  // --- Toast & Visual Feedback Helpers ---
+  // --- Toast & Floating Feedback ---
   function showToast(text, kind = "normal", duration = 3600) {
     const el = document.createElement("div");
     el.className = "toast-msg" + (kind === "good" ? " good" : kind === "warn" ? " warn" : "");
@@ -401,15 +443,8 @@
     }, duration);
   }
 
-  function addFloatingText(x, y, text, color = "#edf4f8") {
-    state.floatingTexts.push({
-      x,
-      y,
-      text,
-      color,
-      life: 1.5,
-      maxLife: 1.5,
-    });
+  function addFloatingText(x, y, text, color = "#f4ead6") {
+    state.floatingTexts.push({ x, y, text, color, life: 1.5, maxLife: 1.5 });
   }
 
   function burstParticles(x, y, color, count = 10, speed = 75) {
@@ -421,7 +456,7 @@
         y,
         vx: Math.cos(a) * sp,
         vy: Math.sin(a) * sp - 15,
-        r: 2.5 + Math.random() * 3.5,
+        r: 2.6 + Math.random() * 3.4,
         color,
         life: 0.45 + Math.random() * 0.35,
         maxLife: 0.8,
@@ -433,17 +468,17 @@
     state.ripples.push({ x, y, r: 4, maxR, life: 0.7, maxLife: 0.7 });
   }
 
-  // --- Objective & HUD Sync ---
+  // --- Objectives & HUD Sync ---
   function getCurrentObjective() {
     if (state.mode === "flight") {
       if (state.flight.phase === "takeoff") {
         return { key: "flight", text: "Flight 407 departing NYC — Use WASD / Arrows to pilot your plane!" };
       }
       if (state.flight.phase === "storm") {
-        return { key: "flight", text: "Atlantic storm ahead! Dodge lightning clouds with WASD / Arrow Keys!" };
+        return { key: "flight", text: "Storm front ahead! Dodge the lightning cells with WASD / Arrow Keys!" };
       }
       if (state.flight.phase === "descent") {
-        return { key: "flight", text: "MAYDAY! Engine hit — guide the plane down onto the island beach!" };
+        return { key: "flight", text: "MAYDAY! Engine down — guide the plane onto the island beach!" };
       }
       return { key: "flight", text: "Brace for impact!" };
     }
@@ -452,7 +487,7 @@
     if (!g.crateOpened) {
       return {
         key: "crate",
-        text: "You survived the crash. Move north to the campsite and press E to loot the Supply Crate.",
+        text: "You survived the crash. Head north to the clearing and press E to open the Supply Crate.",
       };
     }
     if (!g.rodCrafted) {
@@ -472,12 +507,12 @@
       if (state.stations.campfire.cooking) {
         return {
           key: "fish",
-          text: `Fish sizzling over the flames... (${g.fishCookedCount}/2 cooked)`,
+          text: `Fish grilling over the fire... (${g.fishCookedCount}/2 cooked)`,
         };
       }
       return {
         key: "fish",
-        text: `Fish from ANY shoreline around the island (360°) — catch ${remaining === 1 ? "1 more fish" : "2 fish"}!`,
+        text: `Fish 360° from ANY shoreline or the pier — catch ${remaining === 1 ? "1 more fish" : "2 fish"}!`,
       };
     }
     if (!g.shelterBuilt) {
@@ -486,7 +521,7 @@
       if (needW === 0 && needL === 0) {
         return {
           key: "shelter",
-          text: "Materials secured! Press E at the Shelter Spot to build your base for the night.",
+          text: "Materials ready! Press E on the glowing Shelter Blueprint to build your base!",
         };
       }
       const parts = [];
@@ -494,7 +529,7 @@
       if (needL > 0) parts.push(`${needL} more Palm ${needL === 1 ? "Leaf" : "Leaves"}`);
       return {
         key: "shelter",
-        text: `Gather ${parts.join(" and ")} to construct your shelter at the campsite.`,
+        text: `Gather ${parts.join(" and ")} to build your shelter at the campsite.`,
       };
     }
     return {
@@ -507,6 +542,19 @@
     const obj = getCurrentObjective();
     ui.objectiveText.textContent = obj.text;
     ui.btnSkipFlight.classList.toggle("hidden", state.mode !== "flight");
+
+    let doneCount = 0;
+    if (state.goals.crateOpened) doneCount++;
+    if (state.goals.rodCrafted) doneCount++;
+    if (state.goals.fishCookedCount >= 2) doneCount++;
+    if (state.goals.shelterBuilt) doneCount++;
+
+    // Rotate Dusk/Night dial smoothly with quest progress
+    if (ui.phaseDialSvg && ui.phaseLabel) {
+      const deg = state.wonOnce ? 180 : doneCount * 35;
+      ui.phaseDialSvg.style.transform = `rotate(${deg}deg)`;
+      ui.phaseLabel.textContent = state.wonOnce ? "NIGHT" : doneCount >= 3 ? "TWILIGHT" : "DUSK";
+    }
 
     ui.goalPills.forEach((pill) => {
       const k = pill.dataset.goal;
@@ -528,7 +576,6 @@
       }
     });
 
-    // Hunger / Energy meter
     const h = Math.round(state.hunger);
     ui.hungerValue.textContent = `${h}%`;
     ui.hungerBarFill.style.width = `${h}%`;
@@ -538,11 +585,11 @@
 
     if (h <= 0) {
       ui.hungerBarFill.classList.add("low");
-      ui.hungerHint.textContent = "Low energy — slower speed! Eat!";
+      ui.hungerHint.textContent = "Low energy — slower! Eat!";
       ui.hungerHint.classList.add("urgent");
     } else if (h < 35) {
       ui.hungerBarFill.classList.add("low");
-      ui.hungerHint.textContent = "Getting hungry — press F to eat";
+      ui.hungerHint.textContent = "Getting hungry — press F";
       ui.hungerHint.classList.add("urgent");
     } else if (h < 65) {
       ui.hungerBarFill.classList.add("medium");
@@ -551,11 +598,9 @@
       ui.hungerHint.textContent = "Full speed";
     }
 
-    // Gear badges
     ui.toolAxe.classList.toggle("locked", !state.tools.axe);
     ui.toolRod.classList.toggle("locked", !state.tools.rod);
 
-    // Inventory counts
     ui.invWood.textContent = String(state.inv.wood);
     ui.invLeaves.textContent = String(state.inv.leaves);
     ui.invRope.textContent = String(state.inv.rope);
@@ -566,13 +611,12 @@
     ui.btnEatCooked.disabled = state.inv.cookedFish <= 0;
     ui.btnEatSnack.disabled = state.inv.snack <= 0;
 
-    // Interaction prompt
     if (state.mode === "playing" && state.fishing.active) {
       ui.interactPrompt.classList.remove("hidden");
       if (state.fishing.phase === "biting") {
         ui.interactPromptText.textContent = "FISH BITING! Press E to Reel In!";
       } else {
-        ui.interactPromptText.textContent = "Waiting for a bite... (Move to cancel)";
+        ui.interactPromptText.textContent = "Watching the bobber... (Move to cancel)";
       }
     } else if (state.mode === "playing" && state.nearbyInteractable) {
       ui.interactPrompt.classList.remove("hidden");
@@ -582,29 +626,27 @@
     }
   }
 
-  // --- Transition from Flight Crash to Island Gameplay ---
+  // --- Finish Flight Transition ---
   function finishFlightToIsland(skipped = false) {
     state.mode = "playing";
     state.screenShake = skipped ? 0 : 0.45;
     ui.btnSkipFlight.classList.add("hidden");
     if (!skipped) {
-      burstParticles(PLANE_WRECK.x + 28, PLANE_WRECK.y - 6, "#8c7a62", 22, 110);
-      burstParticles(PLANE_WRECK.x + 15, PLANE_WRECK.y - 12, "#ff9f2e", 14, 90);
+      burstParticles(PLANE_WRECK.x + 28, PLANE_WRECK.y - 6, "#d9b073", 22, 110);
+      burstParticles(PLANE_WRECK.x + 15, PLANE_WRECK.y - 12, "#f0a43b", 14, 90);
     }
-    showToast("Touchdown on Castaway Cove! Head north to the campsite and open the Supply Crate.", "good", 4600);
+    showToast("Touchdown on Castaway Cove! Move north to the clearing and loot the Supply Crate.", "good", 4600);
     syncHUD();
   }
 
-  // --- Flight Interstitial Update ---
+  // --- Playable Flight Interstitial Update ---
   function updateFlight(dt) {
     const fl = state.flight;
     fl.elapsed += dt;
-    fl.scrollX += (fl.phase === "crash" ? 110 : 280) * dt;
+    fl.scrollX += (fl.phase === "crash" ? 110 : 270) * dt;
     if (fl.hitCooldown > 0) fl.hitCooldown = Math.max(0, fl.hitCooldown - dt);
     if (fl.lightningFlash > 0) fl.lightningFlash = Math.max(0, fl.lightningFlash - dt * 2.4);
 
-    // Update rain streaks
-    const rainIntensity = fl.phase === "takeoff" ? 0.35 : 1.0;
     for (const r of fl.rain) {
       r.x -= r.speed * 0.72 * dt;
       r.y += r.speed * dt;
@@ -614,7 +656,6 @@
       }
     }
 
-    // Update smoke & sparks behind plane
     for (let i = fl.smokePuffs.length - 1; i >= 0; i--) {
       const sp = fl.smokePuffs[i];
       sp.x += sp.vx * dt;
@@ -632,7 +673,6 @@
       if (sk.life <= 0) fl.sparks.splice(i, 1);
     }
 
-    // Smoke trail when damaged or descending
     if (fl.engineSmoking && fl.phase !== "crash" && Math.random() < dt * 24) {
       fl.smokePuffs.push({
         x: fl.planeX - 24,
@@ -652,12 +692,11 @@
           vy: (Math.random() - 0.5) * 90,
           life: 0.35,
           maxLife: 0.35,
-          color: Math.random() < 0.5 ? "#ff9f2e" : "#ffe066",
+          color: Math.random() < 0.5 ? "#f0a43b" : "#ffe07d",
         });
       }
     }
 
-    // Player flight steering (W/S/Up/Down + A/D/Left/Right)
     let ix = 0;
     let iy = 0;
     if (keys["KeyW"] || keys["ArrowUp"]) iy -= 1;
@@ -666,16 +705,15 @@
     if (keys["KeyD"] || keys["ArrowRight"]) ix += 1;
 
     if (fl.phase === "takeoff") {
-      // Smooth takeoff climb out of NYC!
-      const targetY = 265;
+      const targetY = 240;
       fl.planeY += (targetY - fl.planeY) * dt * 0.95 + iy * 195 * dt;
       fl.planeX += ix * 170 * dt;
       fl.planeX = Math.max(120, Math.min(460, fl.planeX));
-      fl.planeY = Math.max(85, Math.min(485, fl.planeY));
+      fl.planeY = Math.max(80, Math.min(455, fl.planeY));
       fl.pitch = -0.14 + iy * 0.16;
       fl.statusBanner = "FLIGHT 407 // DEPARTING NEW YORK CITY";
 
-      if (fl.elapsed >= 3.8) {
+      if (fl.elapsed >= 4.0) {
         fl.phase = "storm";
         fl.statusBanner = "ATLANTIC STORM FRONT — DODGE LIGHTNING CELLS!";
         sfx.playThunder();
@@ -683,22 +721,19 @@
         syncHUD();
       }
     } else if (fl.phase === "storm") {
-      // Responsive storm flying
       fl.planeX += ix * 235 * dt;
       fl.planeY += iy * 255 * dt;
-      // Gentle storm turbulence
-      fl.planeY += Math.sin(fl.elapsed * 5.2) * 28 * dt;
+      fl.planeY += Math.sin(fl.elapsed * 5.2) * 26 * dt;
       fl.planeX = Math.max(110, Math.min(540, fl.planeX));
-      fl.planeY = Math.max(80, Math.min(520, fl.planeY));
+      fl.planeY = Math.max(76, Math.min(490, fl.planeY));
       fl.pitch = iy * 0.22 + Math.sin(fl.elapsed * 6) * 0.03;
 
-      // Spawn dodgeable storm / lightning hazards
       fl.spawnTimer -= dt;
       if (fl.spawnTimer <= 0) {
         fl.spawnTimer = 0.95 + Math.random() * 0.45;
         fl.stormCells.push({
           x: W + 90,
-          y: 95 + Math.random() * 390,
+          y: 90 + Math.random() * 365,
           r: 44 + Math.random() * 14,
           vx: -310 - Math.random() * 110,
           boltPhase: Math.random() * 6,
@@ -706,7 +741,6 @@
         });
       }
 
-      // Move & collide storm cells
       for (let i = fl.stormCells.length - 1; i >= 0; i--) {
         const c = fl.stormCells[i];
         c.x += c.vx * dt;
@@ -729,7 +763,7 @@
                 vy: (Math.random() - 0.5) * 240,
                 life: 0.45,
                 maxLife: 0.45,
-                color: "#ffd166",
+                color: "#ffe07d",
               });
             }
           }
@@ -737,51 +771,44 @@
         if (c.x < -140) fl.stormCells.splice(i, 1);
       }
 
-      // Transition to final engine-failure descent toward the island
       if (fl.elapsed >= 12.2 || fl.engineIntegrity <= 0) {
         fl.phase = "descent";
         fl.engineIntegrity = 0;
         fl.engineSmoking = true;
         fl.lightningFlash = 1.0;
         state.screenShake = 0.45;
-        fl.statusBanner = "⚠ MAYDAY! ENGINE LOST — GUIDE PLANE TO THE ISLAND BEACH!";
+        fl.statusBanner = "MAYDAY! ENGINE LOST — GUIDE PLANE ONTO THE BEACH!";
         sfx.playThunder();
         sfx.playEngineHit();
         syncHUD();
       }
     } else if (fl.phase === "descent") {
-      // Move leftover storm cells away
       for (let i = fl.stormCells.length - 1; i >= 0; i--) {
         fl.stormCells[i].x -= 360 * dt;
         if (fl.stormCells[i].x < -140) fl.stormCells.splice(i, 1);
       }
 
-      // Periodic cockpit warning beep
       fl.warningTimer -= dt;
       if (fl.warningTimer <= 0) {
         fl.warningTimer = 1.1;
         sfx.playWarningBeep();
       }
 
-      // Island rises into view on the right!
       fl.islandX = Math.max(660, fl.islandX - 185 * dt);
-
-      // Gravity pulls plane downward gently; player steers into the glowing beach landing zone!
       fl.planeX += (82 + ix * 160) * dt;
-      fl.planeY += (68 + iy * 205) * dt;
+      fl.planeY += (66 + iy * 200) * dt;
       fl.planeX = Math.max(120, Math.min(W - 140, fl.planeX));
-      fl.planeY = Math.max(95, Math.min(542, fl.planeY));
+      fl.planeY = Math.max(90, Math.min(505, fl.planeY));
       fl.pitch = 0.16 + iy * 0.18;
 
-      // Beach landing zone around x: islandX + 120, y: 508
-      const beachY = 504;
+      const beachY = 478;
       const reachedIsland = fl.planeX >= fl.islandX - 25 && fl.planeY >= beachY - 38;
-      const hitWaterOrBeach = fl.planeY >= 522 && fl.islandX <= 740;
+      const hitWaterOrBeach = fl.planeY >= 492 && fl.islandX <= 740;
 
       if (reachedIsland || hitWaterOrBeach || fl.planeX > fl.islandX + 165) {
         fl.phase = "crash";
         fl.crashTimer = 0;
-        fl.planeY = Math.min(516, Math.max(496, fl.planeY));
+        fl.planeY = Math.min(486, Math.max(468, fl.planeY));
         state.screenShake = 0.7;
         fl.statusBanner = "TOUCHDOWN! BRACE FOR IMPACT!";
         sfx.playCrashLanding();
@@ -793,7 +820,7 @@
             vy: -60 - Math.random() * 190,
             life: 0.7 + Math.random() * 0.4,
             maxLife: 1.1,
-            color: k % 2 === 0 ? "#d9b982" : "#ff9f2e",
+            color: k % 2 === 0 ? "#d9b073" : "#f0a43b",
           });
         }
         syncHUD();
@@ -822,7 +849,7 @@
     }
   }
 
-  // --- Flight Interstitial Renderer ---
+  // --- Graphic Novel Flight Interstitial Renderer ---
   function renderFlight() {
     const fl = state.flight;
 
@@ -832,242 +859,189 @@
       ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
     }
 
-    // 1. Dramatic dusk-to-storm sky gradient
-    const stormFactor = fl.phase === "takeoff" ? Math.min(1, fl.elapsed / 4) : 1;
+    // 1. Stormy Graphic Novel Deep Indigo Sky & Ocean base (seamless behind scrolling NYC painting)
     const skyGrad = ctx.createLinearGradient(0, 0, 0, H);
-    skyGrad.addColorStop(0, stormFactor > 0.6 ? "#070f19" : "#101e33");
-    skyGrad.addColorStop(0.55, stormFactor > 0.6 ? "#132638" : "#223b57");
-    skyGrad.addColorStop(1, stormFactor > 0.6 ? "#1b3647" : "#4d4b59");
+    skyGrad.addColorStop(0, "#121a28");
+    skyGrad.addColorStop(0.65, "#233245");
+    skyGrad.addColorStop(1, "#182836");
     ctx.fillStyle = skyGrad;
     ctx.fillRect(0, 0, W, H);
 
-    // Distant horizon amber dusk glow (fading as NYC recedes)
-    if (fl.elapsed < 6.5) {
-      const glowA = Math.max(0, 1 - fl.elapsed / 6.5) * 0.45;
-      const g = ctx.createLinearGradient(0, 320, 0, 540);
-      g.addColorStop(0, "rgba(255, 130, 55, 0)");
-      g.addColorStop(1, `rgba(255, 130, 55, ${glowA.toFixed(2)})`);
-      ctx.fillStyle = g;
-      ctx.fillRect(0, 320, W, 220);
-    }
-
-    // 2. NYC Skyline receding to the left during takeoff & early storm
-    const nycOffset = -fl.scrollX * 0.42;
-    if (nycOffset > -950) {
+    // Painted Graphic Novel NYC Stormy Dusk Backdrop scrolling smoothly left!
+    const nycScroll = -fl.scrollX * 0.34;
+    if (assets.nycReady && nycScroll > -W - 60) {
       ctx.save();
-      ctx.translate(nycOffset, 0);
-
-      // Runway strip behind NYC
-      ctx.fillStyle = "#121a21";
-      ctx.fillRect(0, 500, 760, 26);
-      for (let rx = 20; rx < 740; rx += 42) {
-        ctx.fillStyle = rx % 84 === 0 ? "#ffbe4f" : "#64d8ff";
-        ctx.fillRect(rx, 511, 16, 4);
-      }
-
-      // Brooklyn Bridge silhouette on right side of NYC
-      ctx.strokeStyle = "#0e1924";
-      ctx.lineWidth = 4;
-      ctx.beginPath();
-      ctx.moveTo(640, 505);
-      ctx.lineTo(640, 412);
-      ctx.moveTo(765, 505);
-      ctx.lineTo(765, 412);
-      ctx.moveTo(600, 488);
-      ctx.lineTo(820, 488);
-      ctx.stroke();
-
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(640, 416);
-      ctx.quadraticCurveTo(702, 476, 765, 416);
-      ctx.stroke();
-
-      // Skyscrapers
-      for (const b of NYC_BUILDINGS) {
-        const bx = b.x;
-        const by = 505 - b.h;
-        ctx.fillStyle = "#0b141e";
-        ctx.fillRect(bx, by, b.w, b.h);
-
-        if (b.style === "empire") {
-          ctx.fillRect(bx + 10, by - 26, b.w - 20, 26);
-          ctx.fillRect(bx + 20, by - 46, b.w - 40, 20);
-        } else if (b.style === "chrysler") {
-          ctx.beginPath();
-          ctx.moveTo(bx + 4, by);
-          ctx.lineTo(bx + b.w / 2, by - 36);
-          ctx.lineTo(bx + b.w - 4, by);
-          ctx.closePath();
-          ctx.fill();
-        } else if (b.style === "wtc") {
-          ctx.fillStyle = "#102030";
-          ctx.beginPath();
-          ctx.moveTo(bx, by + b.h);
-          ctx.lineTo(bx + 8, by);
-          ctx.lineTo(bx + b.w - 8, by);
-          ctx.lineTo(bx + b.w, by + b.h);
-          ctx.closePath();
-          ctx.fill();
-        }
-
-        if (b.spire) {
-          ctx.strokeStyle = "#4c6a80";
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.moveTo(bx + b.w / 2, by - (b.style === "empire" ? 46 : b.style === "chrysler" ? 36 : 0));
-          ctx.lineTo(bx + b.w / 2, by - (b.style === "empire" ? 80 : 62));
-          ctx.stroke();
-          // Blinking aviation beacon
-          if (Math.sin(state.time * 6 + bx) > 0) {
-            ctx.fillStyle = "#ff4d4d";
-            ctx.beginPath();
-            ctx.arc(bx + b.w / 2, by - (b.style === "empire" ? 80 : 62), 3, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // Lit office windows
-        ctx.fillStyle = "rgba(255, 214, 130, 0.55)";
-        for (let wy = by + 12; wy < 495; wy += 14) {
-          for (let wx = bx + 6; wx < bx + b.w - 8; wx += 10) {
-            if (((wx * 13 + wy * 7) % 11) > 4) {
-              ctx.fillRect(wx, wy, 5, 6);
-            }
-          }
-        }
-      }
-
-      // Subtle NYC label on horizon
-      ctx.fillStyle = "rgba(255, 210, 140, 0.7)";
-      ctx.font = "800 12px 'Segoe UI', sans-serif";
-      ctx.fillText("NEW YORK CITY", 275, 535);
+      ctx.drawImage(assets.nyc, nycScroll, 0, W, H);
+      // Soft gradient fade on right edge of NYC image into stormy Atlantic sky
+      const edgeX = nycScroll + W;
+      const blendGrad = ctx.createLinearGradient(edgeX - 180, 0, edgeX + 20, 0);
+      blendGrad.addColorStop(0, "rgba(24, 38, 52, 0)");
+      blendGrad.addColorStop(1, "rgba(24, 38, 52, 1)");
+      ctx.fillStyle = blendGrad;
+      ctx.fillRect(edgeX - 180, 0, 210, H);
       ctx.restore();
     }
 
-    // 3. Dark rolling Atlantic ocean below
-    const oceanY = 515;
-    const seaGrad = ctx.createLinearGradient(0, oceanY, 0, H);
-    seaGrad.addColorStop(0, "#0e2f42");
-    seaGrad.addColorStop(1, "#061520");
-    ctx.fillStyle = seaGrad;
-    ctx.fillRect(0, oceanY, W, H - oceanY);
+    // Animated hand-inked dark ocean waves across the bottom once past NYC
+    const oceanY = Math.round(H * 0.76);
+    const seaAlpha = Math.min(1, Math.max(0, (fl.elapsed - 2.6) / 2.2));
+    if (seaAlpha > 0.01) {
+      ctx.save();
+      ctx.globalAlpha = seaAlpha;
+      const seaGrad = ctx.createLinearGradient(0, oceanY, 0, H);
+      seaGrad.addColorStop(0, "#183747");
+      seaGrad.addColorStop(1, "#0d1f2b");
+      ctx.fillStyle = seaGrad;
+      ctx.fillRect(0, oceanY, W, H - oceanY);
 
-    ctx.strokeStyle = "rgba(155, 215, 235, 0.25)";
-    ctx.lineWidth = 2.5;
-    for (let row = 0; row < 4; row++) {
-      const wy = oceanY + 14 + row * 32;
-      for (let i = 0; i < 12; i++) {
-        const wx = ((i * 120 - fl.scrollX * (0.8 + row * 0.2)) % (W + 140) + (W + 140)) % (W + 140) - 70;
-        ctx.beginPath();
-        ctx.moveTo(wx, wy);
-        ctx.quadraticCurveTo(wx + 24, wy - 7, wx + 48, wy);
-        ctx.stroke();
+      // Bold comic ink horizon line
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(0, oceanY);
+      ctx.lineTo(W, oceanY);
+      ctx.stroke();
+
+      // Stylized hand-inked wave crests
+      ctx.strokeStyle = "#8bc2cf";
+      ctx.lineWidth = 2.2;
+      for (let row = 0; row < 4; row++) {
+        const wy = oceanY + 18 + row * 32;
+        for (let i = 0; i < 12; i++) {
+          const wx = ((i * 124 - fl.scrollX * (0.85 + row * 0.2)) % (W + 150) + (W + 150)) % (W + 150) - 75;
+          ctx.beginPath();
+          ctx.moveTo(wx, wy);
+          ctx.quadraticCurveTo(wx + 24, wy - 8, wx + 48, wy);
+          ctx.stroke();
+        }
       }
+      ctx.restore();
     }
 
-    // 4. Castaway Cove Island approaching on right during Descent & Crash
+    // 2. Hand-Inked Castaway Cove Island Silhouette rising on the right during Descent & Crash!
     if (fl.phase === "descent" || fl.phase === "crash") {
       ctx.save();
-      ctx.translate(fl.islandX, 518);
+      ctx.translate(fl.islandX, oceanY + 8);
 
-      // Dark jungle silhouette ridge
-      ctx.fillStyle = "#163322";
+      // Volcanic mountain peak silhouette with bold ink & amber dusk rim
+      ctx.fillStyle = "#2b2528";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 3.5;
       ctx.beginPath();
-      ctx.moveTo(-40, 2);
-      ctx.quadraticCurveTo(80, -82, 220, -68);
-      ctx.quadraticCurveTo(350, -52, 460, 4);
+      ctx.moveTo(-45, 2);
+      ctx.lineTo(45, -88);
+      ctx.lineTo(95, -108);
+      ctx.lineTo(155, -62);
+      ctx.quadraticCurveTo(280, -76, 460, 4);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
 
-      // Silhouetted palm trees on the island ridge
-      const ridgePalms = [40, 115, 195, 290, 360];
+      // Warm dusk rim highlight along left slope of volcano
+      ctx.strokeStyle = "#d97b34";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-22, -16);
+      ctx.lineTo(45, -86);
+      ctx.lineTo(92, -105);
+      ctx.stroke();
+
+      // Silhouetted hand-inked palm trees
+      const ridgePalms = [175, 240, 315, 375];
       for (const px of ridgePalms) {
-        ctx.strokeStyle = "#0d2216";
-        ctx.lineWidth = 4;
+        ctx.strokeStyle = "#0a0d12";
+        ctx.lineWidth = 4.5;
         ctx.beginPath();
-        ctx.moveTo(px, -36);
-        ctx.quadraticCurveTo(px - 6, -65, px + 4, -84);
+        ctx.moveTo(px, -28);
+        ctx.quadraticCurveTo(px - 6, -58, px + 4, -76);
         ctx.stroke();
         for (let a = 0; a < 5; a++) {
           const ang = -2.6 + a * 0.62;
           ctx.beginPath();
-          ctx.moveTo(px + 4, -84);
-          ctx.lineTo(px + 4 + Math.cos(ang) * 20, -84 + Math.sin(ang) * 14);
+          ctx.moveTo(px + 4, -76);
+          ctx.lineTo(px + 4 + Math.cos(ang) * 20, -76 + Math.sin(ang) * 14);
           ctx.stroke();
         }
       }
 
-      // Sandy crash-landing beach strip
-      ctx.fillStyle = "#b59668";
+      // Warm sandy crash beach strip with bold comic ink contour
+      ctx.fillStyle = "#d9ae72";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.ellipse(160, 4, 210, 22, 0, Math.PI, Math.PI * 2);
+      ctx.ellipse(155, 6, 205, 22, 0, Math.PI, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
 
-      // Glowing amber emergency landing marker on beach
       if (fl.phase === "descent") {
         const pulse = 0.5 + 0.5 * Math.sin(state.time * 10);
-        ctx.strokeStyle = `rgba(255, 165, 45, ${(0.45 + pulse * 0.55).toFixed(2)})`;
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = `rgba(240, 164, 59, ${(0.5 + pulse * 0.5).toFixed(2)})`;
+        ctx.lineWidth = 3.5;
         ctx.setLineDash([8, 6]);
         ctx.beginPath();
-        ctx.ellipse(90, -2, 85, 16, 0, 0, Math.PI * 2);
+        ctx.ellipse(88, 0, 86, 16, 0, 0, Math.PI * 2);
         ctx.stroke();
         ctx.setLineDash([]);
 
-        ctx.fillStyle = "#ffc86b";
-        ctx.font = "900 13px 'Segoe UI', sans-serif";
-        ctx.textAlign = "center";
-        ctx.fillText("▼ LAND ON BEACH ▼", 90, -28 - pulse * 5);
+        drawComicCallout(88, -32 - pulse * 5, "LAND ON BEACH!", "#f0a43b", "#140b02");
       }
 
       ctx.restore();
     }
 
-    // 5. Storm Clouds & Lightning Cells (Obstacles)
+    // 3. Hand-Inked Storm Clouds & Jagged Comic Lightning Cells
     for (const c of fl.stormCells) {
       ctx.save();
       ctx.translate(c.x, c.y);
 
-      // Threat glow ring
-      ctx.strokeStyle = "rgba(255, 175, 65, 0.35)";
-      ctx.lineWidth = 2;
-      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = "rgba(240, 164, 59, 0.45)";
+      ctx.lineWidth = 2.2;
+      ctx.setLineDash([6, 5]);
       ctx.beginPath();
       ctx.arc(0, 0, c.r, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      // Brooding dark thundercloud puffs
-      ctx.fillStyle = "#192633";
+      // Bold comic-inked thundercloud cluster
+      ctx.fillStyle = "#202b38";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 3;
       ctx.beginPath();
-      ctx.arc(-18, 4, c.r * 0.55, 0, Math.PI * 2);
-      ctx.arc(16, 6, c.r * 0.52, 0, Math.PI * 2);
+      ctx.arc(-18, 5, c.r * 0.54, 0, Math.PI * 2);
+      ctx.arc(17, 6, c.r * 0.5, 0, Math.PI * 2);
       ctx.arc(0, -10, c.r * 0.62, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
 
-      // Crackling electric lightning bolt inside cloud
+      // Stark white/cyan comic lightning bolt
       if (Math.sin(c.boltPhase) > -0.25) {
-        ctx.strokeStyle = "#8ce8ff";
-        ctx.lineWidth = 3;
+        ctx.strokeStyle = "#0a0d12";
+        ctx.lineWidth = 6;
         ctx.beginPath();
-        ctx.moveTo(4, -20);
-        ctx.lineTo(-8, -2);
+        ctx.moveTo(4, -22);
+        ctx.lineTo(-9, -2);
         ctx.lineTo(5, 2);
-        ctx.lineTo(-10, 26);
+        ctx.lineTo(-11, 28);
+        ctx.stroke();
+
+        ctx.strokeStyle = "#9ef0ff";
+        ctx.lineWidth = 3;
         ctx.stroke();
       }
       ctx.restore();
     }
 
-    // 6. Smoke puffs & sparks
+    // 4. Stylized Comic Smoke Rings & Sparks
     for (const sp of fl.smokePuffs) {
       ctx.save();
-      ctx.globalAlpha = Math.max(0, (sp.life / sp.maxLife) * 0.65);
-      ctx.fillStyle = sp.dark ? "#202a33" : "#bfa378";
+      ctx.globalAlpha = Math.max(0, (sp.life / sp.maxLife) * 0.78);
+      ctx.fillStyle = sp.dark ? "#222932" : "#d9b47c";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2;
       ctx.beginPath();
       ctx.arc(sp.x, sp.y, sp.r, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
 
@@ -1075,80 +1049,84 @@
       ctx.save();
       ctx.globalAlpha = Math.max(0, sk.life / sk.maxLife);
       ctx.fillStyle = sk.color;
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.arc(sk.x, sk.y, 3.2, 0, Math.PI * 2);
+      ctx.arc(sk.x, sk.y, 3.6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
       ctx.restore();
     }
 
-    // 7. Player Bush / Cargo Plane
+    // 5. Hand-Inked Graphic Novel Bush Plane
     ctx.save();
     ctx.translate(fl.planeX, fl.planeY);
     ctx.rotate(fl.pitch);
 
     // Tail fin
-    ctx.fillStyle = "#2b3b47";
-    ctx.strokeStyle = "#8ca7ba";
-    ctx.lineWidth = 1.6;
+    ctx.fillStyle = "#546878";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.moveTo(-36, -2);
-    ctx.lineTo(-46, -22);
-    ctx.lineTo(-32, -22);
+    ctx.lineTo(-47, -23);
+    ctx.lineTo(-32, -23);
     ctx.lineTo(-20, -4);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Main fuselage
-    ctx.fillStyle = "#485d6e";
+    // Fuselage with bold ink outline
+    ctx.fillStyle = "#8a9aa6";
     ctx.beginPath();
     ctx.moveTo(-38, -4);
-    ctx.lineTo(26, -10);
-    ctx.quadraticCurveTo(44, -6, 44, 4);
-    ctx.quadraticCurveTo(36, 12, -28, 8);
+    ctx.lineTo(26, -11);
+    ctx.quadraticCurveTo(45, -7, 45, 4);
+    ctx.quadraticCurveTo(36, 12, -28, 9);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Tactical orange stripe along fuselage
-    ctx.fillStyle = "#ff8c2e";
-    ctx.fillRect(-28, 0, 58, 4);
+    // Warm graphic-novel orange-red livery stripe
+    ctx.fillStyle = "#e3503b";
+    ctx.fillRect(-29, 0, 60, 4.5);
 
-    // Cockpit glass
-    ctx.fillStyle = "#79d8f5";
+    // Inked cockpit canopy
+    ctx.fillStyle = "#6bcce0";
     ctx.beginPath();
-    ctx.moveTo(8, -8);
-    ctx.lineTo(25, -8);
+    ctx.moveTo(8, -9);
+    ctx.lineTo(25, -9);
     ctx.lineTo(31, -2);
     ctx.lineTo(8, -2);
     ctx.closePath();
     ctx.fill();
+    ctx.stroke();
 
-    // Wing + strut
-    ctx.fillStyle = "#334756";
-    ctx.fillRect(-10, -14, 24, 5);
+    // Wing + cross-hatch line
+    ctx.fillStyle = "#5c6f7e";
+    ctx.fillRect(-10, -15, 25, 5.5);
+    ctx.strokeRect(-10, -15, 25, 5.5);
 
-    // Spinning front propeller blur
-    ctx.strokeStyle = "rgba(220, 240, 255, 0.78)";
+    // Spinning prop
+    ctx.strokeStyle = "#f4ead6";
     ctx.lineWidth = 3;
     const propH = fl.phase === "crash" ? 8 : 16 + Math.sin(state.time * 65) * 6;
     ctx.beginPath();
-    ctx.moveTo(45, -propH);
-    ctx.lineTo(45, propH);
+    ctx.moveTo(46, -propH);
+    ctx.lineTo(46, propH);
     ctx.stroke();
 
-    // Blinking red wingtip strobe
     if (Math.sin(state.time * 10) > 0) {
       ctx.fillStyle = "#ff4d4d";
       ctx.beginPath();
-      ctx.arc(-2, -13, 3.2, 0, Math.PI * 2);
+      ctx.arc(-2, -14, 3.5, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.restore();
 
-    // 8. Slanting Storm Rain
-    ctx.strokeStyle = fl.phase === "takeoff" ? "rgba(180, 220, 245, 0.16)" : "rgba(185, 225, 248, 0.34)";
-    ctx.lineWidth = 1.5;
+    // 6. Slanting Comic Rain Streaks
+    ctx.strokeStyle = fl.phase === "takeoff" ? "rgba(215, 232, 245, 0.14)" : "rgba(210, 234, 248, 0.36)";
+    ctx.lineWidth = 1.6;
     for (const r of fl.rain) {
       ctx.beginPath();
       ctx.moveTo(r.x, r.y);
@@ -1156,55 +1134,62 @@
       ctx.stroke();
     }
 
-    // 9. Lightning screen flash
     if (fl.lightningFlash > 0.01) {
-      ctx.fillStyle = `rgba(215, 240, 255, ${(fl.lightningFlash * 0.45).toFixed(2)})`;
+      ctx.fillStyle = `rgba(235, 248, 255, ${(fl.lightningFlash * 0.48).toFixed(2)})`;
       ctx.fillRect(0, 0, W, H);
     }
 
-    // 10. Sleek Cockpit Flight Telemetry Overlay
-    ctx.fillStyle = "rgba(9, 17, 24, 0.78)";
-    ctx.strokeStyle = fl.phase === "descent" ? "#f0544f" : "#3a566b";
-    ctx.lineWidth = 2;
-    drawRoundedRect(18, 16, 430, 56, 10);
+    // 7. Graphic Novel Comic Telemetry Box (Top-Left)
+    ctx.fillStyle = "rgba(19, 25, 32, 0.92)";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 3.5;
+    drawRoundedRect(18, 16, 446, 58, 8);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = fl.phase === "descent" ? "#ff7675" : "#ffba52";
-    ctx.font = "900 13px 'Segoe UI', sans-serif";
+    // Hard comic accent bar
+    ctx.fillStyle = fl.phase === "descent" ? "#e3503b" : "#f0a43b";
+    ctx.fillRect(21, 19, 6, 52);
+
+    ctx.fillStyle = fl.phase === "descent" ? "#ff7d6b" : "#ffc864";
+    ctx.font = "900 13.5px 'Trebuchet MS', sans-serif";
     ctx.textAlign = "left";
-    ctx.fillText(fl.statusBanner, 32, 37);
+    ctx.fillText(fl.statusBanner, 36, 38);
 
-    // Engine Integrity Bar inside flight HUD
     const engPct = Math.round(fl.engineIntegrity);
-    ctx.fillStyle = "#9ab3c4";
-    ctx.font = "700 11px 'Segoe UI', sans-serif";
-    ctx.fillText(`ENGINE: ${engPct}%`, 32, 57);
+    ctx.fillStyle = "#c8d6e0";
+    ctx.font = "800 11.5px 'Trebuchet MS', sans-serif";
+    ctx.fillText(`ENGINE: ${engPct}%`, 36, 59);
 
-    ctx.fillStyle = "#0d1a24";
-    drawRoundedRect(118, 47, 150, 11, 5);
+    ctx.fillStyle = "#0b1016";
+    drawRoundedRect(122, 48, 150, 12, 4);
     ctx.fill();
-    ctx.fillStyle = engPct > 60 ? "#38c97a" : engPct > 25 ? "#ff9f2e" : "#f0544f";
-    drawRoundedRect(120, 49, Math.max(0, 146 * (engPct / 100)), 7, 3);
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = engPct > 60 ? "#44b86c" : engPct > 25 ? "#f0a43b" : "#e3503b";
+    drawRoundedRect(124, 50, Math.max(0, 146 * (engPct / 100)), 8, 2);
     ctx.fill();
 
-    ctx.fillStyle = "#bfe3f7";
-    ctx.fillText("WASD / ARROWS TO FLY", 285, 57);
+    ctx.fillStyle = "#f4ead6";
+    ctx.fillText("WASD / ARROWS TO FLY", 288, 59);
 
-    // Crash fadeout transition
+    // 8. Dramatic Comic Chapter Fadeout after Crash
     if (fl.phase === "crash" && fl.crashTimer > 0.65) {
       const fade = Math.min(1, (fl.crashTimer - 0.65) / 1.25);
-      ctx.fillStyle = `rgba(6, 12, 18, ${fade.toFixed(2)})`;
+      ctx.fillStyle = `rgba(10, 14, 19, ${fade.toFixed(2)})`;
       ctx.fillRect(0, 0, W, H);
 
       if (fade > 0.35) {
-        ctx.fillStyle = `rgba(240, 248, 255, ${Math.min(1, (fade - 0.35) * 2).toFixed(2)})`;
-        ctx.font = "900 28px 'Segoe UI', sans-serif";
+        const a = Math.min(1, (fade - 0.35) * 2);
+        ctx.fillStyle = `rgba(244, 234, 214, ${a.toFixed(2)})`;
+        ctx.font = "900 30px 'Trebuchet MS', sans-serif";
         ctx.textAlign = "center";
-        ctx.fillText("CASTAWAY COVE — DAY 1", W / 2, H / 2 - 10);
-        ctx.fillStyle = `rgba(255, 168, 66, ${Math.min(1, (fade - 0.35) * 2).toFixed(2)})`;
-        ctx.font = "700 16px 'Segoe UI', sans-serif";
-        ctx.fillText("You made it to shore. Prepare to survive your first night.", W / 2, H / 2 + 22);
+        ctx.fillText("CASTAWAY COVE — NIGHT ONE", W / 2, H / 2 - 12);
+        ctx.fillStyle = `rgba(240, 164, 59, ${a.toFixed(2)})`;
+        ctx.font = "800 16px 'Trebuchet MS', sans-serif";
+        ctx.fillText("You made it to shore. Survive your first night.", W / 2, H / 2 + 22);
       }
     }
 
@@ -1227,8 +1212,8 @@
       state.hunger = Math.min(100, state.hunger + 45);
       state.player.hungerWarned = false;
       sfx.playEat();
-      burstParticles(state.player.x, state.player.y - 10, "#ffba52", 10, 60);
-      addFloatingText(state.player.x, state.player.y - 24, "+45% ENERGY", "#79eba8");
+      burstParticles(state.player.x, state.player.y - 10, "#ffc864", 10, 60);
+      addFloatingText(state.player.x, state.player.y - 24, "+45% ENERGY", "#8df0b1");
       showToast("Ate ration bar! Energy restored.", "good");
       syncHUD();
       return;
@@ -1239,9 +1224,9 @@
       state.hunger = Math.min(100, state.hunger + 65);
       state.player.hungerWarned = false;
       sfx.playEat();
-      burstParticles(state.player.x, state.player.y - 10, "#ff9f2e", 12, 65);
-      addFloatingText(state.player.x, state.player.y - 24, "+65% ENERGY", "#79eba8");
-      showToast("Solid meal! Grilled fish restored your stamina.", "good");
+      burstParticles(state.player.x, state.player.y - 10, "#f0a43b", 12, 65);
+      addFloatingText(state.player.x, state.player.y - 24, "+65% ENERGY", "#8df0b1");
+      showToast("Hot grilled fish! Stamina restored.", "good");
       syncHUD();
       return;
     }
@@ -1250,7 +1235,7 @@
     showToast("No ready-to-eat food yet! Loot the Supply Crate or cook a fish at the campfire.", "warn");
   }
 
-  // --- Win Condition Check ---
+  // --- Win Check ---
   function checkWinCondition() {
     const g = state.goals;
     if (
@@ -1263,8 +1248,8 @@
       state.wonOnce = true;
       state.mode = "won";
       sfx.playWin();
-      burstParticles(state.stations.shelter.x, state.stations.shelter.y - 10, "#ffba52", 24, 120);
-      burstParticles(state.stations.campfire.x, state.stations.campfire.y - 10, "#ff7630", 18, 100);
+      burstParticles(state.stations.shelter.x, state.stations.shelter.y - 10, "#ffc864", 24, 120);
+      burstParticles(state.stations.campfire.x, state.stations.campfire.y - 10, "#e3503b", 18, 100);
       syncHUD();
       setTimeout(() => {
         if (state.mode === "won") {
@@ -1274,7 +1259,7 @@
     }
   }
 
-  // --- Find Closest Interactable (including 360° Shoreline Fishing!) ---
+  // --- Find Closest Interactable (including 360° Shoreline Fishing) ---
   function findNearbyInteractable() {
     const px = state.player.x;
     const py = state.player.y;
@@ -1287,13 +1272,11 @@
       }
     }
 
-    // 1. Supply Crate
     const crate = state.stations.crate;
     if (!crate.opened) {
       consider(crate, 66, "crate", "Open Supply Crate", 15);
     }
 
-    // 2. Crafting Stump (Fishing Rod)
     const bench = state.stations.craftBench;
     if (!state.goals.rodCrafted) {
       const canCraft = state.inv.wood >= 1 && state.inv.rope >= 1;
@@ -1301,24 +1284,20 @@
         bench,
         66,
         "craftRod",
-        canCraft
-          ? "Craft Fishing Rod (1 Wood + 1 Rope)"
-          : "Crafting Stump — Need 1 Wood + 1 Rope",
+        canCraft ? "Craft Fishing Rod (1 Wood + 1 Rope)" : "Crafting Stump — Need 1 Wood + 1 Rope",
         10
       );
     }
 
-    // 3. Campfire
     const fire = state.stations.campfire;
     if (fire.cooking) {
-      consider(fire, 68, "campfireBusy", "Fish is cooking on the fire...", 8);
+      consider(fire, 68, "campfireBusy", "Fish is sizzling over the fire...", 8);
     } else if (state.inv.fish > 0) {
       consider(fire, 68, "cookFish", "Cook Fish on Campfire", 15);
     } else {
-      consider(fire, 60, "campfireIdle", "Campfire — Catch fish anywhere on the shore to cook here");
+      consider(fire, 60, "campfireIdle", "Campfire — Catch fish from any shoreline to cook here");
     }
 
-    // 4. Shelter Spot
     const shelter = state.stations.shelter;
     if (!shelter.built && !shelter.building) {
       const canBuild = state.inv.wood >= 4 && state.inv.leaves >= 3;
@@ -1328,54 +1307,51 @@
         "buildShelter",
         canBuild
           ? "Build Survival Shelter (4 Wood + 3 Palm Leaves)"
-          : "Shelter Spot — Need 4 Wood + 3 Palm Leaves",
+          : "Shelter Blueprint — Need 4 Wood + 3 Palm Leaves",
         10
       );
     }
 
-    // 5. Marked Palm Trees
     for (const tree of state.trees) {
       if (!tree.harvested) {
         consider(
           tree,
           60,
           "tree",
-          state.tools.axe ? "Chop Tree (+1 Wood)" : "Marked Tree (Need Axe from Crate)"
+          state.tools.axe ? "Chop Palm Tree (+1 Wood)" : "Marked Tree (Need Axe from Crate)"
         );
       }
     }
 
-    // 6. Driftwood
     for (const dw of state.driftwood) {
       if (!dw.harvested) {
         consider(
           dw,
           56,
           "driftwood",
-          state.tools.axe ? "Salvage Driftwood (+1 Wood)" : "Driftwood (Need Axe from Crate)",
+          state.tools.axe ? "Chop Driftwood (+1 Wood)" : "Driftwood (Need Axe from Crate)",
           6
         );
       }
     }
 
-    // 7. Leafy Jungle Plants
     for (const lp of state.leafPlants) {
       if (!lp.harvested) {
-        consider(lp, 56, "leaf", "Harvest Palm Leaves (+1 Palm Leaf)", 4);
+        consider(lp, 56, "leaf", "Gather Palm Leaves (+1 Palm Leaf)", 4);
       }
     }
 
-    // 8. 360-Degree Shoreline Fishing! Available anywhere near coastal water
+    // 360° Shoreline Fishing anywhere along the island's coast or pier!
     const castTarget = findWaterCastTarget(px, py, state.player.facingX, state.player.facingY);
     if (castTarget) {
       candidates.push({
         obj: { x: castTarget.bobberX, y: castTarget.bobberY, castTarget },
-        dist: 48, // Yields to immediately adjacent driftwood/trees, wins whenever standing on shore/pier!
+        dist: 48,
         type: "fish",
         prompt: state.tools.rod
           ? castTarget.onPier
             ? "Cast Fishing Line from Pier"
-            : "Cast Fishing Line into the Ocean"
+            : "Cast Fishing Line into the Sea"
           : "Shoreline — Craft a Fishing Rod at the campsite to fish here!",
       });
     }
@@ -1395,15 +1371,15 @@
         state.fishing.phase = "idle";
         state.inv.fish += 1;
         sfx.playCatch();
-        burstParticles(state.fishing.bobberX, state.fishing.bobberY, "#8ce8ff", 16, 95);
-        addFloatingText(state.player.x, state.player.y - 26, "+1 RAW FISH!", "#79eba8");
-        showToast("Nice catch! Take the fish back to the campfire to cook it.", "good");
+        burstParticles(state.fishing.bobberX, state.fishing.bobberY, "#9ef0ff", 16, 95);
+        addFloatingText(state.player.x, state.player.y - 26, "+1 RAW FISH!", "#8df0b1");
+        showToast("Caught a fresh fish! Take it to the campfire to grill.", "good");
         syncHUD();
       } else {
         state.fishing.active = false;
         state.fishing.phase = "idle";
         sfx.playSplash();
-        showToast("Reeled too early! Wait for the bobber to plunge and say 'FISH BITING!', then press E.", "normal");
+        showToast("Too early! Wait for the bobber to plunge and flash 'FISH BITING!', then press E.", "normal");
         syncHUD();
       }
       return;
@@ -1429,9 +1405,9 @@
         state.inv.snack += 1;
         state.inv.wood += 2;
         sfx.playOpenCrate();
-        burstParticles(obj.x, obj.y - 6, "#ffba52", 18, 85);
-        addFloatingText(obj.x, obj.y - 24, "+AXE, +1 ROPE, +1 SNACK, +2 WOOD", "#ffcf70");
-        showToast("Supply Crate looted! Got Survival Axe, 1 Rope, 1 Ration Snack, and 2 Wood.", "good", 4500);
+        burstParticles(obj.x, obj.y - 6, "#ffc864", 18, 85);
+        addFloatingText(obj.x, obj.y - 24, "+AXE, +1 ROPE, +1 RATION, +2 WOOD", "#ffc864");
+        showToast("Supply Crate opened! Got Camp Axe, 1 Rope, 1 Ration Snack, and 2 Wood.", "good", 4500);
         checkWinCondition();
         syncHUD();
         break;
@@ -1446,9 +1422,9 @@
           p.actionAnim = 0.35;
           p.actionType = "craft";
           sfx.playCraft();
-          burstParticles(obj.x, obj.y - 8, "#38c97a", 16, 85);
-          addFloatingText(obj.x, obj.y - 24, "CRAFTED FISHING ROD!", "#79eba8");
-          showToast("Fishing Rod crafted! Walk to ANY shoreline around the island (360°) and press E to fish!", "good", 4500);
+          burstParticles(obj.x, obj.y - 8, "#44b86c", 16, 85);
+          addFloatingText(obj.x, obj.y - 24, "FISHING ROD CRAFTED!", "#8df0b1");
+          showToast("Fishing Rod crafted! Walk to ANY shoreline around the island (360°) and press E to cast!", "good", 4500);
           checkWinCondition();
         } else {
           sfx.playHint();
@@ -1466,7 +1442,7 @@
       case "tree": {
         if (!state.tools.axe) {
           sfx.playHint();
-          showToast("You need the Survival Axe first! Open the Supply Crate at the campsite.", "warn");
+          showToast("You need the Camp Axe first! Open the Supply Crate in the clearing.", "warn");
           return;
         }
         obj.harvested = true;
@@ -1476,10 +1452,10 @@
         p.actionType = "chop";
         state.screenShake = 0.12;
         sfx.playChop();
-        burstParticles(obj.x, obj.y - 10, "#9c6d3e", 12, 85);
-        burstParticles(obj.x, obj.y - 24, "#3b804e", 8, 70);
-        addFloatingText(obj.x, obj.y - 26, "+1 WOOD", "#ffcf70");
-        showToast(`Chopped timber! Wood: ${state.inv.wood}`, "good", 2400);
+        burstParticles(obj.x, obj.y - 10, "#9c6638", 12, 85);
+        burstParticles(obj.x, obj.y - 24, "#3a8f4d", 8, 70);
+        addFloatingText(obj.x, obj.y - 26, "+1 WOOD", "#ffc864");
+        showToast(`Chopped palm timber! Wood: ${state.inv.wood}`, "good", 2400);
         syncHUD();
         break;
       }
@@ -1487,7 +1463,7 @@
       case "driftwood": {
         if (!state.tools.axe) {
           sfx.playHint();
-          showToast("You need the Survival Axe first! Open the Supply Crate at the campsite.", "warn");
+          showToast("You need the Camp Axe first! Open the Supply Crate in the clearing.", "warn");
           return;
         }
         obj.harvested = true;
@@ -1495,9 +1471,9 @@
         p.actionAnim = 0.32;
         p.actionType = "chop";
         sfx.playChop();
-        burstParticles(obj.x, obj.y - 4, "#a67e52", 12, 75);
-        addFloatingText(obj.x, obj.y - 22, "+1 WOOD", "#ffcf70");
-        showToast(`Salvaged coastal driftwood! Wood: ${state.inv.wood}`, "good", 2400);
+        burstParticles(obj.x, obj.y - 4, "#b58552", 12, 75);
+        addFloatingText(obj.x, obj.y - 22, "+1 WOOD", "#ffc864");
+        showToast(`Salvaged driftwood! Wood: ${state.inv.wood}`, "good", 2400);
         syncHUD();
         break;
       }
@@ -1508,9 +1484,9 @@
         p.actionAnim = 0.28;
         p.actionType = "gather";
         sfx.playLeaf();
-        burstParticles(obj.x, obj.y - 6, "#3fb868", 12, 70);
-        addFloatingText(obj.x, obj.y - 22, "+1 PALM LEAF", "#79eba8");
-        showToast(`Harvested palm fronds! Palm Leaves: ${state.inv.leaves}`, "good", 2400);
+        burstParticles(obj.x, obj.y - 6, "#44b86c", 12, 70);
+        addFloatingText(obj.x, obj.y - 22, "+1 PALM LEAF", "#8df0b1");
+        showToast(`Gathered palm fronds! Leaves: ${state.inv.leaves}`, "good", 2400);
         syncHUD();
         break;
       }
@@ -1518,7 +1494,7 @@
       case "fish": {
         if (!state.tools.rod) {
           sfx.playHint();
-          showToast("Craft a Fishing Rod at the campsite first (1 Wood + 1 Rope)!", "warn");
+          showToast("Craft a Fishing Rod at the Crafting Stump first (1 Wood + 1 Rope)!", "warn");
           return;
         }
         const ct = obj.castTarget;
@@ -1526,7 +1502,6 @@
         p.facingY = ct.dirY;
         state.fishing.active = true;
         state.fishing.phase = "waiting";
-        // Slightly quicker bites on the pier as a cool bonus, fast everywhere
         const baseWait = ct.onPier ? 1.3 : 1.65;
         state.fishing.timer = baseWait + Math.random() * 1.5;
         state.fishing.bobberX = ct.bobberX;
@@ -1546,7 +1521,7 @@
           obj.cooking = true;
           obj.cookProgress = 0;
           sfx.playCookStart();
-          burstParticles(obj.x, obj.y - 10, "#ff8c2e", 10, 55);
+          burstParticles(obj.x, obj.y - 10, "#f0a43b", 10, 55);
           showToast("Grilling fish over the campfire...", "normal", 2400);
           syncHUD();
         }
@@ -1555,7 +1530,7 @@
 
       case "campfireIdle": {
         sfx.playHint();
-        showToast("Campfire ready. Catch a fish from any shoreline around the island, then bring it here to cook!", "normal");
+        showToast("Campfire ready. Catch a fish from any shoreline around the island, then grill it here!", "normal");
         break;
       }
 
@@ -1573,8 +1548,8 @@
           p.actionAnim = 0.5;
           p.actionType = "build";
           sfx.playBuild();
-          burstParticles(obj.x, obj.y - 8, "#c99b5e", 16, 85);
-          showToast("Constructing island shelter...", "normal", 2200);
+          burstParticles(obj.x, obj.y - 8, "#d9a86c", 16, 85);
+          showToast("Building your survival shelter...", "normal", 2200);
         } else {
           sfx.playHint();
           const needW = Math.max(0, 4 - state.inv.wood);
@@ -1590,13 +1565,12 @@
     }
   }
 
-  // --- Collision Obstacles ---
+  // --- Solid Obstacles ---
   function getSolidObstacles() {
     const obs = [];
-    for (const r of ROCKS) obs.push({ x: r.x, y: r.y, r: r.r * 0.8 });
-    for (const sp of SCENIC_PALMS) obs.push({ x: sp.x, y: sp.y, r: 12 });
+    for (const cb of CLIFF_BARRIERS) obs.push(cb);
     for (const t of state.trees) obs.push({ x: t.x, y: t.y, r: 12 });
-    obs.push({ x: PLANE_WRECK.x, y: PLANE_WRECK.y, r: 28 });
+    obs.push({ x: PLANE_WRECK.x, y: PLANE_WRECK.y, r: 30 });
     obs.push({ x: state.stations.crate.x, y: state.stations.crate.y, r: 17 });
     obs.push({ x: state.stations.craftBench.x, y: state.stations.craftBench.y, r: 16 });
     obs.push({ x: state.stations.campfire.x, y: state.stations.campfire.y, r: 17 });
@@ -1606,7 +1580,7 @@
     return obs;
   }
 
-  // --- Main Update Loop ---
+  // --- Update Loop ---
   function update(dt) {
     state.time += dt;
     if (state.screenShake > 0) state.screenShake = Math.max(0, state.screenShake - dt * 1.4);
@@ -1616,11 +1590,9 @@
       return;
     }
 
-    // Nightfall shift after winning
     const targetTwilight = state.wonOnce ? 1 : 0;
     state.twilightProgress += (targetTwilight - state.twilightProgress) * Math.min(1, dt * 1.4);
 
-    // Animate sharks
     for (const s of state.sharks) {
       s.angle += s.speed * dt;
       const nx = s.cx + Math.cos(s.angle) * s.rx;
@@ -1634,26 +1606,38 @@
       f.angle += f.speed * dt;
     }
 
-    // Rising smoke from crashed plane on South Beach
-    if (Math.random() < dt * 4.5) {
+    // Stylized rising dark comic smoke from crashed plane & crimson flare
+    if (Math.random() < dt * 5) {
       state.particles.push({
-        x: PLANE_WRECK.x + 16 + (Math.random() - 0.5) * 8,
-        y: PLANE_WRECK.y - 8,
-        vx: -10 + (Math.random() - 0.5) * 14,
-        vy: -26 - Math.random() * 16,
-        r: 4 + Math.random() * 4,
-        color: "rgba(35, 42, 48, 0.55)",
-        life: 0.9,
-        maxLife: 0.9,
+        x: PLANE_WRECK.x + 12 + (Math.random() - 0.5) * 8,
+        y: PLANE_WRECK.y - 10,
+        vx: -12 + (Math.random() - 0.5) * 14,
+        vy: -28 - Math.random() * 14,
+        r: 4.5 + Math.random() * 4.5,
+        color: "rgba(30, 34, 42, 0.7)",
+        inked: true,
+        life: 0.95,
+        maxLife: 0.95,
+      });
+    }
+    if (Math.random() < dt * 4) {
+      state.particles.push({
+        x: DISTRESS_FLARE.x + (Math.random() - 0.5) * 4,
+        y: DISTRESS_FLARE.y - 4,
+        vx: -6 + (Math.random() - 0.5) * 10,
+        vy: -24 - Math.random() * 14,
+        r: 2.5 + Math.random() * 2.5,
+        color: Math.random() < 0.5 ? "rgba(255, 110, 95, 0.8)" : "rgba(55, 45, 55, 0.55)",
+        life: 0.75,
+        maxLife: 0.75,
       });
     }
 
-    // Update particles, floating text, ripples
     for (let i = state.particles.length - 1; i >= 0; i--) {
       const pt = state.particles[i];
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
-      pt.vy += 45 * dt;
+      if (!pt.inked) pt.vy += 40 * dt;
       pt.life -= dt;
       if (pt.life <= 0) state.particles.splice(i, 1);
     }
@@ -1684,12 +1668,11 @@
     if (p.sharkSlowTimer > 0) p.sharkSlowTimer = Math.max(0, p.sharkSlowTimer - dt);
     if (p.sharkImmunity > 0) p.sharkImmunity = Math.max(0, p.sharkImmunity - dt);
 
-    // Forgiving energy / hunger drain
     if (!state.wonOnce) {
       state.hunger = Math.max(0, state.hunger - 0.52 * dt);
       if (state.hunger < 30 && !p.hungerWarned) {
         p.hungerWarned = true;
-        showToast("Energy running low! Press F or click your Snack / Cooked Fish to eat.", "warn", 4200);
+        showToast("Energy running low! Press F or click your Ration / Cooked Fish to eat.", "warn", 4200);
       }
     }
 
@@ -1704,7 +1687,7 @@
           vx: (Math.random() - 0.5) * 12,
           vy: -36 - Math.random() * 18,
           r: 3 + Math.random() * 2.5,
-          color: "rgba(255, 220, 170, 0.78)",
+          color: "rgba(255, 224, 175, 0.82)",
           life: 0.55,
           maxLife: 0.55,
         });
@@ -1715,8 +1698,8 @@
         state.inv.cookedFish += 1;
         state.goals.fishCookedCount += 1;
         sfx.playCookDone();
-        burstParticles(fire.x, fire.y - 12, "#ff9f2e", 14, 75);
-        addFloatingText(fire.x, fire.y - 26, "+1 COOKED FISH!", "#ffcf70");
+        burstParticles(fire.x, fire.y - 12, "#ffc864", 14, 75);
+        addFloatingText(fire.x, fire.y - 26, "+1 COOKED FISH!", "#ffc864");
         const c = state.goals.fishCookedCount;
         if (c < 2) {
           showToast(`Grilled fish ready! (${c}/2 cooked — catch & cook 1 more)`, "good", 3800);
@@ -1737,7 +1720,7 @@
         burstParticles(
           shelter.x + (Math.random() - 0.5) * 34,
           shelter.y + (Math.random() - 0.5) * 20,
-          "#bfa071",
+          "#d9a86c",
           2,
           40
         );
@@ -1751,14 +1734,14 @@
           p.y = shelter.y + 48;
         }
         sfx.playCraft();
-        burstParticles(shelter.x, shelter.y - 10, "#38c97a", 20, 95);
-        addFloatingText(shelter.x, shelter.y - 32, "SHELTER COMPLETE!", "#79eba8");
-        showToast("Survival shelter built! Base is secured for the night.", "good", 4200);
+        burstParticles(shelter.x, shelter.y - 10, "#44b86c", 20, 95);
+        addFloatingText(shelter.x, shelter.y - 32, "SHELTER COMPLETE!", "#8df0b1");
+        showToast("Survival shelter built! Base is ready for nightfall.", "good", 4200);
         checkWinCondition();
       }
     }
 
-    // Fishing state machine
+    // Fishing
     if (state.fishing.active) {
       state.fishing.ripplePhase += dt;
       if (state.fishing.phase === "waiting") {
@@ -1771,7 +1754,7 @@
           state.fishing.timer = state.fishing.biteWindow;
           sfx.playBite();
           addRipple(state.fishing.bobberX, state.fishing.bobberY, 38);
-          burstParticles(state.fishing.bobberX, state.fishing.bobberY, "#c2f0ff", 10, 65);
+          burstParticles(state.fishing.bobberX, state.fishing.bobberY, "#c2f5ff", 10, 65);
         }
       } else if (state.fishing.phase === "biting") {
         state.fishing.timer -= dt;
@@ -1787,7 +1770,7 @@
       }
     }
 
-    // Movement input
+    // Player Movement
     let ix = 0;
     let iy = 0;
     if (keys["KeyW"] || keys["ArrowUp"]) iy -= 1;
@@ -1815,7 +1798,7 @@
       p.facingX = ix;
       p.facingY = iy;
 
-      let speed = 200;
+      let speed = 198;
       if (state.hunger <= 0) speed *= 0.62;
       if (p.sharkSlowTimer > 0) speed *= 0.58;
       if (p.wading) speed *= 0.85;
@@ -1853,19 +1836,19 @@
       for (const s of state.sharks) {
         const dist = Math.hypot(p.x - s.x, p.y - s.y);
         if (dist < 44) {
-          const toShoreX = 500 - p.x;
-          const toShoreY = 340 - p.y;
+          const toShoreX = 520 - p.x;
+          const toShoreY = 315 - p.y;
           const len = Math.hypot(toShoreX, toShoreY) || 1;
-          p.knockVX = (toShoreX / len) * 255;
-          p.knockVY = (toShoreY / len) * 255;
+          p.knockVX = (toShoreX / len) * 250;
+          p.knockVY = (toShoreY / len) * 250;
           p.knockTimer = 0.34;
           p.sharkSlowTimer = 2.6;
           p.sharkImmunity = 2.2;
           state.screenShake = 0.28;
           sfx.playSharkBump();
-          burstParticles(p.x, p.y, "#9be8ff", 16, 95);
+          burstParticles(p.x, p.y, "#9ee8f0", 16, 95);
           addRipple(p.x, p.y, 40);
-          addFloatingText(p.x, p.y - 24, "SHARK BUMP!", "#7ee2ff");
+          addFloatingText(p.x, p.y - 24, "SHARK BUMP!", "#9ef0ff");
           showToast("Whoa! A shark bumped you back toward shore! (Slowed briefly)", "warn", 3400);
           break;
         }
@@ -1876,7 +1859,7 @@
     syncHUD();
   }
 
-  // --- Drawing Helpers ---
+  // --- Graphic Novel Drawing Helpers ---
   function drawRoundedRect(x, y, w, h, r) {
     ctx.beginPath();
     ctx.moveTo(x + r, y);
@@ -1891,241 +1874,212 @@
     ctx.closePath();
   }
 
-  function drawWorldBackground() {
-    // 1. Deep moody slate-navy Atlantic ocean
-    const oceanGrad = ctx.createLinearGradient(0, 0, W, H);
-    oceanGrad.addColorStop(0, "#0b2738");
-    oceanGrad.addColorStop(0.5, "#10384c");
-    oceanGrad.addColorStop(1, "#092130");
-    ctx.fillStyle = oceanGrad;
-    ctx.fillRect(0, 0, W, H);
-
-    // Animated choppy ocean swell lines
-    ctx.strokeStyle = "rgba(155, 215, 235, 0.14)";
-    ctx.lineWidth = 2;
-    ctx.lineCap = "round";
-    for (let row = 0; row < 11; row++) {
-      for (let col = 0; col < 10; col++) {
-        const wx = ((col * 124 + row * 48 + state.time * 18) % (W + 80)) - 40;
-        const wy = 28 + row * 60 + Math.sin(state.time * 1.8 + col) * 4;
-        ctx.beginPath();
-        ctx.moveTo(wx, wy);
-        ctx.quadraticCurveTo(wx + 14, wy - 4, wx + 28, wy);
-        ctx.stroke();
-      }
-    }
-
-    // 2. Moody teal coastal shallows
-    const foamPulse = Math.sin(state.time * 2.3) * 4;
+  function drawComicCallout(x, y, text, bgColor = "#171e26", textColor = "#f4ead6") {
     ctx.save();
-    ctx.fillStyle = "#1d6070";
-    ctx.beginPath();
-    ctx.ellipse(470, 336, 418 + foamPulse, 266 + foamPulse * 0.7, 0, 0, Math.PI * 2);
-    ctx.ellipse(735, 170, 184 + foamPulse * 0.6, 102 + foamPulse * 0.5, 0, 0, Math.PI * 2);
-    ctx.ellipse(745, 506, 192 + foamPulse * 0.6, 102 + foamPulse * 0.5, 0, 0, Math.PI * 2);
+    ctx.font = "900 11.5px 'Trebuchet MS', sans-serif";
+    const tw = ctx.measureText(text).width;
+    const bw = tw + 16;
+    const bh = 22;
+    const bx = x - bw / 2;
+    const by = y - bh / 2;
+
+    // Hard comic offset shadow
+    ctx.fillStyle = "#090c10";
+    drawRoundedRect(bx + 2.5, by + 2.5, bw, bh, 5);
     ctx.fill();
 
-    // Crisp coastal seafoam break
-    ctx.fillStyle = "rgba(195, 230, 240, 0.25)";
-    ctx.beginPath();
-    ctx.ellipse(470, 336, 400 + foamPulse * 0.5, 252 + foamPulse * 0.4, 0, 0, Math.PI * 2);
-    ctx.ellipse(735, 170, 172, 92, 0, 0, Math.PI * 2);
-    ctx.ellipse(745, 506, 182, 92, 0, 0, Math.PI * 2);
+    ctx.fillStyle = bgColor;
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.2;
+    drawRoundedRect(bx, by, bw, bh, 5);
     ctx.fill();
-
-    // 3. Weathered wet & dry coastal sand
-    ctx.fillStyle = "#967d58";
-    ctx.beginPath();
-    ctx.ellipse(470, 336, 390, 244, 0, 0, Math.PI * 2);
-    ctx.ellipse(735, 170, 164, 85, 0, 0, Math.PI * 2);
-    ctx.ellipse(745, 506, 174, 85, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#b89b6e";
-    ctx.beginPath();
-    ctx.ellipse(466, 334, 372, 230, 0, 0, Math.PI * 2);
-    ctx.ellipse(732, 170, 150, 74, 0, 0, Math.PI * 2);
-    ctx.ellipse(742, 504, 158, 74, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 4. Deep rugged jungle turf
-    ctx.fillStyle = "#244d34";
-    ctx.beginPath();
-    ctx.ellipse(455, 330, 305, 188, 0, 0, Math.PI * 2);
-    ctx.ellipse(690, 172, 110, 50, 0, 0, Math.PI * 2);
-    ctx.ellipse(680, 496, 105, 44, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#2f5f40";
-    ctx.beginPath();
-    ctx.ellipse(395, 285, 180, 110, -0.15, 0, Math.PI * 2);
-    ctx.ellipse(530, 380, 130, 82, 0.2, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 5. Deep coastal Lagoon cove on East side
-    ctx.fillStyle = "#226b7a";
-    ctx.beginPath();
-    ctx.ellipse(882, 340, 200, 148, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.strokeStyle = "rgba(195, 235, 245, 0.3)";
-    ctx.lineWidth = 3.5;
-    ctx.beginPath();
-    ctx.ellipse(882, 340, 195 + foamPulse * 0.4, 143 + foamPulse * 0.4, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    ctx.fillStyle = "#164d5e";
-    ctx.beginPath();
-    ctx.ellipse(886, 340, 172, 126, 0, 0, Math.PI * 2);
-    ctx.fill();
+    ctx.fillStyle = textColor;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(text, x, y + 0.5);
+    ctx.restore();
+  }
 
-    ctx.fillStyle = "#0d3242";
-    ctx.beginPath();
-    ctx.ellipse(898, 340, 136, 98, 0, 0, Math.PI * 2);
-    ctx.fill();
+  function drawWorldSign(x, y, text, highlight = false) {
+    drawComicCallout(
+      x,
+      y,
+      text,
+      highlight ? "#f0a43b" : "rgba(22, 29, 37, 0.94)",
+      highlight ? "#140a02" : "#f4ead6"
+    );
+  }
 
-    // Lagoon water glint
-    ctx.strokeStyle = "rgba(175, 225, 240, 0.2)";
+  function drawBeaconRing(x, y, r) {
+    const pulse = 0.5 + 0.5 * Math.sin(state.time * 4.5);
+    ctx.save();
+    ctx.strokeStyle = `rgba(240, 164, 59, ${(0.5 + pulse * 0.45).toFixed(2)})`;
+    ctx.lineWidth = 3;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.arc(x, y, r + pulse * 5, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  function drawPaintedIslandBackdrop() {
+    if (assets.islandReady) {
+      ctx.drawImage(assets.island, 0, 0, W, H);
+    } else {
+      ctx.fillStyle = "#183946";
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    // Subtle animated hand-inked wave glints over the painted water so the sea feels alive!
+    ctx.save();
+    ctx.strokeStyle = "rgba(185, 232, 238, 0.28)";
     ctx.lineWidth = 2;
-    for (let i = 0; i < 6; i++) {
-      const rx = 775 + ((i * 53) % 190) + Math.sin(state.time * 1.5 + i) * 6;
-      const ry = 250 + i * 32;
+    ctx.lineCap = "round";
+    const shimmerSpots = [
+      [88, 92], [965, 110], [990, 290], [985, 480], [95, 540], [785, 295], [820, 345], [755, 360],
+    ];
+    for (let i = 0; i < shimmerSpots.length; i++) {
+      const [sx, sy] = shimmerSpots[i];
+      const ox = Math.sin(state.time * 1.4 + i * 1.7) * 8;
       ctx.beginPath();
-      ctx.moveTo(rx, ry);
-      ctx.quadraticCurveTo(rx + 14, ry - 4, rx + 28, ry);
+      ctx.moveTo(sx + ox, sy);
+      ctx.quadraticCurveTo(sx + ox + 12, sy - 4, sx + ox + 24, sy);
       ctx.stroke();
     }
+    ctx.restore();
+  }
 
-    // 6. Rugged packed-earth Campsite & trails
-    ctx.fillStyle = "#7a6347";
+  function drawPlaneWreckAndFlare() {
+    // Sand skid trench behind crashed plane
+    ctx.save();
+    ctx.translate(PLANE_WRECK.x, PLANE_WRECK.y);
+    ctx.rotate(-0.24);
+
+    ctx.fillStyle = "rgba(84, 58, 34, 0.42)";
     ctx.beginPath();
-    ctx.ellipse(440, 326, 132, 92, 0, 0, Math.PI * 2);
+    ctx.ellipse(-42, 10, 52, 13, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = "#8a7152";
-    ctx.lineWidth = 32;
-    ctx.lineCap = "round";
+    // Comic drop shadow
+    ctx.fillStyle = "rgba(10, 14, 18, 0.45)";
     ctx.beginPath();
-    ctx.moveTo(426, 515);
-    ctx.quadraticCurveTo(436, 455, 442, 405);
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(558, 338);
-    ctx.lineTo(650, 340);
-    ctx.stroke();
-
-    // Crash skid trench in the South Beach sand behind the wrecked plane!
-    ctx.fillStyle = "rgba(74, 58, 38, 0.55)";
-    ctx.beginPath();
-    ctx.ellipse(PLANE_WRECK.x - 42, PLANE_WRECK.y + 10, 56, 14, -0.18, 0, Math.PI * 2);
+    ctx.ellipse(3, 12, 46, 17, 0, 0, Math.PI * 2);
     ctx.fill();
+
+    // Twin wings (bold hand-inked graphic novel style matching Option 3!)
+    ctx.fillStyle = "#798c99";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.6;
+
+    // Upper left wing + engine nacelle
+    ctx.beginPath();
+    ctx.moveTo(-10, -6);
+    ctx.lineTo(-26, -42);
+    ctx.lineTo(-8, -44);
+    ctx.lineTo(10, -6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Lower right wing + engine nacelle
+    ctx.beginPath();
+    ctx.moveTo(-6, 8);
+    ctx.lineTo(8, 42);
+    ctx.lineTo(24, 38);
+    ctx.lineTo(14, 8);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Twin engine pods on wings
+    ctx.fillStyle = "#485866";
+    drawRoundedRect(-20, -26, 16, 9, 3);
+    ctx.fill();
+    ctx.stroke();
+    drawRoundedRect(2, 18, 16, 9, 3);
+    ctx.fill();
+    ctx.stroke();
+
+    // Tail stabilizer
+    ctx.fillStyle = "#6c7f8c";
+    ctx.beginPath();
+    ctx.moveTo(-30, -2);
+    ctx.lineTo(-42, -16);
+    ctx.lineTo(-32, -17);
+    ctx.lineTo(-22, -4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Main twin-prop fuselage
+    ctx.fillStyle = "#96a8b5";
+    drawRoundedRect(-36, -11, 74, 22, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Graphic-novel crimson stripe along fuselage
+    ctx.fillStyle = "#d94a38";
+    ctx.fillRect(-30, -2, 54, 4.5);
+
+    // Inked cockpit windows
+    ctx.fillStyle = "#3c697a";
+    drawRoundedRect(14, -7.5, 14, 15, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Cross-hatching damage cracks near smoking engine bay
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(4, -9);
+    ctx.lineTo(9, -2);
+    ctx.lineTo(15, -8);
+    ctx.stroke();
+
+    // Warm rim highlight on top edge facing campfire
+    ctx.strokeStyle = "rgba(255, 185, 85, 0.55)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-26, -10);
+    ctx.lineTo(24, -10);
+    ctx.stroke();
 
     ctx.restore();
 
-    // Ground details (coastal pebbles & dark jungle fern tufts)
-    for (const pb of PEBBLES) {
-      ctx.fillStyle = pb.c;
-      ctx.beginPath();
-      ctx.ellipse(pb.x, pb.y, pb.r, pb.r * 0.72, 0.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    for (const fn of GROUND_FERNS) {
-      ctx.save();
-      ctx.translate(fn.x, fn.y);
-      ctx.fillStyle = "#1c402a";
-      for (let i = 0; i < 5; i++) {
-        const a = (Math.PI * 2 * i) / 5;
-        ctx.beginPath();
-        ctx.ellipse(Math.cos(a) * 4, Math.sin(a) * 4, fn.r * 0.55, 2.4, a, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-  }
-
-  function drawPlaneWreck() {
+    // Burning Crimson Distress Flare beside the wreck (just like Option 3's mockup!)
     ctx.save();
-    ctx.translate(PLANE_WRECK.x, PLANE_WRECK.y);
-    ctx.rotate(-0.18);
-
-    // Shadow in sand
-    ctx.fillStyle = "rgba(10, 15, 20, 0.4)";
+    ctx.translate(DISTRESS_FLARE.x, DISTRESS_FLARE.y);
+    const pulse = 0.85 + Math.sin(state.time * 12) * 0.15;
+    const fGrad = ctx.createRadialGradient(0, 0, 2, 0, 0, 48 * pulse);
+    fGrad.addColorStop(0, "rgba(255, 72, 62, 0.72)");
+    fGrad.addColorStop(0.5, "rgba(235, 50, 50, 0.25)");
+    fGrad.addColorStop(1, "rgba(235, 50, 50, 0)");
+    ctx.fillStyle = fGrad;
     ctx.beginPath();
-    ctx.ellipse(2, 10, 42, 16, 0, 0, Math.PI * 2);
+    ctx.arc(0, 0, 48 * pulse, 0, Math.PI * 2);
     ctx.fill();
 
-    // Snapped wing resting beside fuselage
-    ctx.fillStyle = "#344654";
-    ctx.strokeStyle = "#17222b";
+    // Flare cylinder
+    ctx.fillStyle = "#b82e24";
+    ctx.strokeStyle = "#0a0d12";
     ctx.lineWidth = 2;
+    drawRoundedRect(-7, -3, 14, 6, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Bright white-crimson spark core
+    ctx.fillStyle = "#fff1e6";
     ctx.beginPath();
-    ctx.moveTo(-12, -4);
-    ctx.lineTo(-26, -32);
-    ctx.lineTo(-6, -34);
-    ctx.lineTo(8, -4);
-    ctx.closePath();
+    ctx.arc(6, -1, 4.5 * pulse, 0, Math.PI * 2);
     ctx.fill();
-    ctx.stroke();
-
-    // Lower right wing stub
-    ctx.beginPath();
-    ctx.moveTo(-4, 6);
-    ctx.lineTo(6, 26);
-    ctx.lineTo(20, 22);
-    ctx.lineTo(12, 6);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-
-    // Crashed fuselage hull
-    ctx.fillStyle = "#485d6e";
-    ctx.strokeStyle = "#1a2733";
-    ctx.lineWidth = 2.2;
-    drawRoundedRect(-36, -10, 68, 20, 9);
-    ctx.fill();
-    ctx.stroke();
-
-    // Orange rescue stripe
-    ctx.fillStyle = "#e87822";
-    ctx.fillRect(-28, -2, 48, 4);
-
-    // Cracked dark cockpit glass
-    ctx.fillStyle = "#2c4f63";
-    drawRoundedRect(10, -7, 15, 14, 4);
-    ctx.fill();
-
-    // Bent propeller blade at nose
-    ctx.strokeStyle = "#8ca4b5";
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.moveTo(33, -10);
-    ctx.lineTo(38, 12);
-    ctx.stroke();
-
-    // Blinking red distress beacon!
-    const beaconOn = Math.sin(state.time * 5.2) > 0.1;
-    if (beaconOn) {
-      const bGrad = ctx.createRadialGradient(-20, -4, 1, -20, -4, 24);
-      bGrad.addColorStop(0, "rgba(255, 65, 65, 0.85)");
-      bGrad.addColorStop(1, "rgba(255, 65, 65, 0)");
-      ctx.fillStyle = bGrad;
-      ctx.beginPath();
-      ctx.arc(-20, -4, 24, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = "#ff4d4d";
-      ctx.beginPath();
-      ctx.arc(-20, -4, 3.5, 0, Math.PI * 2);
-      ctx.fill();
-    }
-
     ctx.restore();
   }
 
   function drawLagoonLife() {
-    // Ambient coastal fish
+    // Little inked fish silhouettes
     for (const f of state.lagoonFish) {
       const fx = f.cx + Math.cos(f.angle) * f.rx;
       const fy = f.cy + Math.sin(f.angle) * f.ry;
@@ -2136,11 +2090,14 @@
       ctx.save();
       ctx.translate(fx, fy);
       ctx.rotate(dir);
-      ctx.globalAlpha = 0.52;
+      ctx.globalAlpha = 0.6;
       ctx.fillStyle = f.color;
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 1.2;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 7, 3.3, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 6.5, 3, 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
       ctx.beginPath();
       ctx.moveTo(-6, 0);
       ctx.lineTo(-11, -3.5);
@@ -2150,7 +2107,7 @@
       ctx.restore();
     }
 
-    // Sleek dark predator shark silhouettes
+    // Bold hand-inked comic shark silhouettes
     for (const s of state.sharks) {
       const tailWag = Math.sin(state.time * 7.5 + s.angle) * 5.5;
       ctx.save();
@@ -2158,63 +2115,61 @@
       ctx.rotate(s.dir);
       ctx.scale(s.size, s.size);
 
-      // Sharp V-shaped surface wake
-      ctx.strokeStyle = "rgba(185, 232, 245, 0.34)";
-      ctx.lineWidth = 2;
+      // Stylized comic white surface wake lines
+      ctx.strokeStyle = "rgba(235, 248, 252, 0.58)";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.moveTo(8, 0);
-      ctx.lineTo(-22, -14);
-      ctx.moveTo(8, 0);
-      ctx.lineTo(-22, 14);
+      ctx.moveTo(9, 0);
+      ctx.lineTo(-22, -13);
+      ctx.moveTo(9, 0);
+      ctx.lineTo(-22, 13);
       ctx.stroke();
 
-      // Sleek dark underwater shark body
-      ctx.fillStyle = "rgba(6, 22, 32, 0.72)";
+      // Deep dark ink shark body silhouette
+      ctx.fillStyle = "rgba(10, 18, 24, 0.84)";
       ctx.beginPath();
-      ctx.moveTo(26, 0);
-      ctx.quadraticCurveTo(10, -10, -14, -4.5);
-      ctx.lineTo(-28, -11 + tailWag * 0.55);
-      ctx.lineTo(-21, tailWag * 0.25);
-      ctx.lineTo(-28, 11 + tailWag * 0.55);
-      ctx.lineTo(-14, 4.5);
-      ctx.quadraticCurveTo(10, 10, 26, 0);
+      ctx.moveTo(24, 0);
+      ctx.quadraticCurveTo(10, -9.5, -13, -4.5);
+      ctx.lineTo(-26, -11 + tailWag * 0.55);
+      ctx.lineTo(-19, tailWag * 0.25);
+      ctx.lineTo(-26, 11 + tailWag * 0.55);
+      ctx.lineTo(-13, 4.5);
+      ctx.quadraticCurveTo(10, 9.5, 24, 0);
       ctx.closePath();
       ctx.fill();
 
-      // Swept pectoral fins
+      // Pectoral fins
       ctx.beginPath();
-      ctx.moveTo(6, -6);
-      ctx.lineTo(-7, -19);
-      ctx.lineTo(-5, -4);
+      ctx.moveTo(5, -6);
+      ctx.lineTo(-6, -18);
+      ctx.lineTo(-4, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(5, 6);
+      ctx.lineTo(-6, 18);
+      ctx.lineTo(-4, 4);
       ctx.closePath();
       ctx.fill();
 
+      // Crisp curved dorsal fin cutting water with comic white rim
+      ctx.fillStyle = "#141d26";
+      ctx.strokeStyle = "#e8f8fc";
+      ctx.lineWidth = 1.8;
       ctx.beginPath();
-      ctx.moveTo(6, 6);
-      ctx.lineTo(-7, 19);
-      ctx.lineTo(-5, 4);
-      ctx.closePath();
-      ctx.fill();
-
-      // Sharp dorsal fin slicing the surface
-      ctx.fillStyle = "#1c3340";
-      ctx.strokeStyle = "rgba(195, 235, 248, 0.75)";
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.moveTo(7, -1);
+      ctx.moveTo(6, -1);
       ctx.quadraticCurveTo(-1, -15, -10, -2);
-      ctx.quadraticCurveTo(-1, 1, 7, -1);
+      ctx.quadraticCurveTo(-1, 1, 6, -1);
       ctx.fill();
       ctx.stroke();
-
       ctx.restore();
     }
 
     // Water ripples
     for (const rp of state.ripples) {
-      const alpha = (rp.life / rp.maxLife) * 0.6;
-      ctx.strokeStyle = `rgba(195, 238, 250, ${alpha.toFixed(2)})`;
-      ctx.lineWidth = 2;
+      const alpha = (rp.life / rp.maxLife) * 0.65;
+      ctx.strokeStyle = `rgba(235, 248, 252, ${alpha.toFixed(2)})`;
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
       ctx.stroke();
@@ -2223,31 +2178,37 @@
 
   function drawPier() {
     ctx.save();
-    ctx.fillStyle = "rgba(5, 18, 26, 0.38)";
-    drawRoundedRect(PIER.x + 4, PIER.y + 7, PIER.w, PIER.h, 5);
+    // Comic drop shadow in turquoise cove
+    ctx.fillStyle = "rgba(8, 20, 26, 0.4)";
+    drawRoundedRect(PIER.x + 5, PIER.y + 8, PIER.w, PIER.h, 4);
     ctx.fill();
 
-    ctx.fillStyle = "#362417";
+    // Wooden pilings with ink outlines
     const posts = [
-      [PIER.x + 8, PIER.y + 4],
-      [PIER.x + 8, PIER.y + PIER.h - 4],
-      [PIER.x + PIER.w - 8, PIER.y + 4],
-      [PIER.x + PIER.w - 8, PIER.y + PIER.h - 4],
+      [PIER.x + 8, PIER.y + 3],
+      [PIER.x + 8, PIER.y + PIER.h - 3],
+      [PIER.x + PIER.w - 8, PIER.y + 3],
+      [PIER.x + PIER.w - 8, PIER.y + PIER.h - 3],
     ];
     for (const [px, py] of posts) {
+      ctx.fillStyle = "#593b21";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.arc(px, py, 5.5, 0, Math.PI * 2);
+      ctx.arc(px, py, 6, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
     }
 
-    ctx.fillStyle = "#755537";
-    ctx.strokeStyle = "#3b2817";
-    ctx.lineWidth = 2.2;
-    drawRoundedRect(PIER.x, PIER.y, PIER.w, PIER.h, 5);
+    // Inked plank deck
+    ctx.fillStyle = "#8a603b";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.8;
+    drawRoundedRect(PIER.x, PIER.y, PIER.w, PIER.h, 4);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = "#4d3621";
+    ctx.strokeStyle = "#2b1a0c";
     ctx.lineWidth = 2;
     for (let x = PIER.x + 14; x < PIER.x + PIER.w - 6; x += 14) {
       ctx.beginPath();
@@ -2255,41 +2216,6 @@
       ctx.lineTo(x, PIER.y + PIER.h - 2);
       ctx.stroke();
     }
-    ctx.restore();
-  }
-
-  function drawWorldSign(x, y, text, highlight = false) {
-    ctx.save();
-    ctx.font = "800 11.5px 'Segoe UI', sans-serif";
-    const tw = ctx.measureText(text).width;
-    const padX = 8;
-    const bw = tw + padX * 2;
-    const bh = 21;
-    const bx = x - bw / 2;
-    const by = y - bh / 2;
-
-    ctx.fillStyle = highlight ? "rgba(38, 26, 12, 0.94)" : "rgba(12, 22, 31, 0.88)";
-    ctx.strokeStyle = highlight ? "#ff9f2e" : "#405c70";
-    ctx.lineWidth = highlight ? 2 : 1.5;
-    drawRoundedRect(bx, by, bw, bh, 6);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = highlight ? "#ffd591" : "#dbe8f2";
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
-    ctx.fillText(text, x, y + 0.5);
-    ctx.restore();
-  }
-
-  function drawBeaconRing(x, y, r) {
-    const pulse = 0.5 + 0.5 * Math.sin(state.time * 4.5);
-    ctx.save();
-    ctx.strokeStyle = `rgba(255, 165, 50, ${(0.45 + pulse * 0.5).toFixed(2)})`;
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.arc(x, y, r + pulse * 5, 0, Math.PI * 2);
-    ctx.stroke();
     ctx.restore();
   }
 
@@ -2303,38 +2229,49 @@
     ctx.save();
     ctx.translate(c.x, c.y);
 
-    ctx.fillStyle = "rgba(10, 12, 14, 0.35)";
+    // Hard comic cast shadow away from campfire
+    ctx.fillStyle = "rgba(10, 12, 16, 0.4)";
     ctx.beginPath();
-    ctx.ellipse(0, 12, 22, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(-4, 12, 22, 9, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Tactical olive/steel supply crate
-    ctx.fillStyle = c.opened ? "#3a4538" : "#4c5c47";
-    ctx.strokeStyle = "#1e261d";
-    ctx.lineWidth = 2.4;
-    drawRoundedRect(-18, -16, 36, 30, 4);
+    // Hand-inked wooden supply crate (matching Option 3 mockup!)
+    ctx.fillStyle = c.opened ? "#6b4a2a" : "#9c6a3b";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.8;
+    drawRoundedRect(-18, -16, 36, 30, 3);
     ctx.fill();
     ctx.stroke();
 
-    // Reinforced metal corner straps
-    ctx.strokeStyle = "#2b3629";
-    ctx.lineWidth = 3;
+    // Wood slat lines
+    ctx.strokeStyle = "#3d2511";
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.moveTo(-14, -12);
-    ctx.lineTo(14, 10);
-    ctx.moveTo(14, -12);
-    ctx.lineTo(-14, 10);
+    ctx.moveTo(-16, -5);
+    ctx.lineTo(16, -5);
+    ctx.moveTo(-16, 5);
+    ctx.lineTo(16, 5);
+    ctx.moveTo(-14, -14);
+    ctx.lineTo(14, 12);
+    ctx.stroke();
+
+    // Warm amber campfire rim highlight on right face
+    ctx.strokeStyle = "rgba(255, 195, 95, 0.65)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(16, -13);
+    ctx.lineTo(16, 12);
     ctx.stroke();
 
     if (c.opened) {
-      ctx.fillStyle = "#1b211b";
-      drawRoundedRect(-13, -11, 26, 16, 2);
+      ctx.fillStyle = "#1c1510";
+      drawRoundedRect(-12, -10, 24, 15, 2);
       ctx.fill();
     } else {
-      ctx.fillStyle = "#ff9f2e";
-      ctx.strokeStyle = "#5c3005";
-      ctx.lineWidth = 1.6;
-      drawRoundedRect(-7, -5, 14, 9, 2);
+      ctx.fillStyle = "#f0a43b";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2;
+      drawRoundedRect(-6, -5, 12, 9, 2);
       ctx.fill();
       ctx.stroke();
     }
@@ -2355,43 +2292,43 @@
     ctx.save();
     ctx.translate(b.x, b.y);
 
-    ctx.fillStyle = "rgba(10, 12, 14, 0.34)";
+    ctx.fillStyle = "rgba(10, 12, 16, 0.38)";
     ctx.beginPath();
-    ctx.ellipse(0, 11, 22, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(4, 11, 22, 9, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#543721";
-    ctx.strokeStyle = "#29180c";
-    ctx.lineWidth = 2.4;
+    // Hand-inked tree stump with flared roots (just like Option 3!)
+    ctx.fillStyle = "#6e4727";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
-    ctx.ellipse(0, 6, 18, 11, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = "#a67e52";
-    ctx.beginPath();
-    ctx.ellipse(0, -4, 18, 11, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 6, 19, 11, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = "#7a5834";
-    ctx.lineWidth = 1.5;
+    ctx.fillStyle = "#cca068";
     ctx.beginPath();
-    ctx.ellipse(0, -4, 10, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, -4, 18, 10.5, 0, 0, Math.PI * 2);
+    ctx.fill();
     ctx.stroke();
 
-    if (!state.goals.rodCrafted) {
-      ctx.strokeStyle = "#472c15";
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.moveTo(-8, -7);
-      ctx.lineTo(8, -1);
-      ctx.stroke();
-    }
+    ctx.strokeStyle = "#7a5329";
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.ellipse(0, -4, 10, 5.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Warm rim highlight facing fire
+    ctx.strokeStyle = "rgba(255, 195, 95, 0.65)";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(0, -4, 17, Math.PI * 0.8, Math.PI * 1.35);
+    ctx.stroke();
+
     ctx.restore();
 
     if (!state.goals.rodCrafted) {
-      drawWorldSign(b.x, b.y - 28, "CRAFT ROD: 1🪵 + 1🪢", obj.key === "rod");
+      drawWorldSign(b.x, b.y - 28, "CRAFT ROD (1W + 1R)", obj.key === "rod");
     }
   }
 
@@ -2405,32 +2342,32 @@
     ctx.save();
     ctx.translate(f.x, f.y);
 
-    // Dramatic warm campfire bounce light on the dark ground
-    const glowR = 68 + Math.sin(state.time * 9) * 5 + state.twilightProgress * 45;
-    const grad = ctx.createRadialGradient(0, 0, 6, 0, 0, glowR);
-    grad.addColorStop(0, "rgba(255, 145, 40, 0.52)");
-    grad.addColorStop(0.55, "rgba(255, 110, 30, 0.18)");
-    grad.addColorStop(1, "rgba(255, 100, 20, 0)");
+    // Rich dramatic warm campfire light pool across the clearing (Option 3 signature glow!)
+    const glowR = 96 + Math.sin(state.time * 9) * 6 + state.twilightProgress * 55;
+    const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, glowR);
+    grad.addColorStop(0, "rgba(255, 175, 65, 0.56)");
+    grad.addColorStop(0.45, "rgba(240, 125, 38, 0.22)");
+    grad.addColorStop(1, "rgba(240, 100, 25, 0)");
     ctx.fillStyle = grad;
     ctx.beginPath();
     ctx.arc(0, 0, glowR, 0, Math.PI * 2);
     ctx.fill();
 
-    // Volcanic stone ring
+    // Hand-inked stone ring
     for (let i = 0; i < 8; i++) {
       const a = (Math.PI * 2 * i) / 8;
-      ctx.fillStyle = i % 2 === 0 ? "#5a636b" : "#444c54";
-      ctx.strokeStyle = "#22282e";
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = i % 2 === 0 ? "#857363" : "#6b5d52";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.arc(Math.cos(a) * 16, Math.sin(a) * 12, 5.5, 0, Math.PI * 2);
+      ctx.arc(Math.cos(a) * 16, Math.sin(a) * 12, 5.8, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
 
-    // Charred logs
-    ctx.strokeStyle = "#3d2312";
-    ctx.lineWidth = 5;
+    // Crossed charred logs
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 7;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(-10, -5);
@@ -2438,63 +2375,75 @@
     ctx.moveTo(10, -5);
     ctx.lineTo(-10, 5);
     ctx.stroke();
+    ctx.strokeStyle = "#5c3518";
+    ctx.lineWidth = 4;
+    ctx.stroke();
 
-    // Animated intense flame
-    const flick = Math.sin(state.time * 14) * 2.8;
-    ctx.fillStyle = "#ff5a1f";
+    // Bold comic-inked dancing flames
+    const flick = Math.sin(state.time * 14) * 3;
+    ctx.fillStyle = "#e85420";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(-9, 3);
-    ctx.quadraticCurveTo(-7, -15, flick * 0.4, -20 - flick);
-    ctx.quadraticCurveTo(8, -15, 9, 3);
-    ctx.quadraticCurveTo(0, 7, -9, 3);
+    ctx.moveTo(-10, 3);
+    ctx.quadraticCurveTo(-8, -16, flick * 0.4, -23 - flick);
+    ctx.quadraticCurveTo(9, -16, 10, 3);
+    ctx.quadraticCurveTo(0, 7, -10, 3);
     ctx.fill();
+    ctx.stroke();
 
-    ctx.fillStyle = "#ffcc47";
+    ctx.fillStyle = "#ffd152";
     ctx.beginPath();
-    ctx.moveTo(-5, 2);
-    ctx.quadraticCurveTo(-3, -9, -flick * 0.3, -12 - flick * 0.6);
-    ctx.quadraticCurveTo(4, -9, 5, 2);
+    ctx.moveTo(-5.5, 2);
+    ctx.quadraticCurveTo(-3, -10, -flick * 0.3, -14 - flick * 0.6);
+    ctx.quadraticCurveTo(4.5, -10, 5.5, 2);
     ctx.closePath();
     ctx.fill();
 
+    ctx.fillStyle = "#fff6d6";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 3.2, 4.5, 0, 0, Math.PI * 2);
+    ctx.fill();
+
     if (f.cooking) {
-      ctx.strokeStyle = "#633f22";
-      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 4;
       ctx.beginPath();
-      ctx.moveTo(-18, -14);
-      ctx.lineTo(18, -14);
+      ctx.moveTo(-19, -15);
+      ctx.lineTo(19, -15);
+      ctx.stroke();
+      ctx.strokeStyle = "#8a5a2d";
+      ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.fillStyle = f.cookProgress > 0.65 ? "#e08134" : "#6bbad4";
+      ctx.fillStyle = f.cookProgress > 0.65 ? "#e68a35" : "#5fb8c9";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2;
       ctx.beginPath();
-      ctx.ellipse(0, -14, 10, 5.5, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -15, 10, 5.5, 0, 0, Math.PI * 2);
       ctx.fill();
-      ctx.beginPath();
-      ctx.moveTo(-9, -14);
-      ctx.lineTo(-15, -18);
-      ctx.lineTo(-15, -10);
-      ctx.closePath();
-      ctx.fill();
+      ctx.stroke();
 
-      const bw = 66;
-      const bh = 10;
-      ctx.fillStyle = "rgba(10, 18, 25, 0.9)";
-      drawRoundedRect(-bw / 2, -39, bw, bh, 5);
+      const bw = 68;
+      const bh = 11;
+      ctx.fillStyle = "#10161d";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2.2;
+      drawRoundedRect(-bw / 2, -41, bw, bh, 4);
       ctx.fill();
+      ctx.stroke();
 
-      ctx.fillStyle = "#38c97a";
-      drawRoundedRect(-bw / 2 + 2, -37, (bw - 4) * Math.min(1, f.cookProgress), bh - 4, 3);
+      ctx.fillStyle = "#44b86c";
+      drawRoundedRect(-bw / 2 + 2, -39, (bw - 4) * Math.min(1, f.cookProgress), bh - 4, 2);
       ctx.fill();
     }
 
     ctx.restore();
 
     if (f.cooking) {
-      drawWorldSign(f.x, f.y - 52, "COOKING FISH...", true);
+      drawWorldSign(f.x, f.y - 54, "COOKING FISH...", true);
     } else if (state.inv.fish > 0) {
-      drawWorldSign(f.x, f.y - 30, "CAMPFIRE: COOK FISH", true);
-    } else {
-      drawWorldSign(f.x, f.y - 28, "CAMPFIRE", false);
+      drawWorldSign(f.x, f.y - 31, "COOK FISH HERE!", true);
     }
   }
 
@@ -2507,64 +2456,85 @@
 
     if (!s.built) {
       if (obj.key === "shelter" && state.inv.wood >= 4 && state.inv.leaves >= 3) {
-        drawBeaconRing(0, 0, 36);
+        drawBeaconRing(0, 0, 38);
       }
 
-      ctx.fillStyle = "rgba(255, 165, 55, 0.12)";
-      ctx.strokeStyle = "#d9923b";
-      ctx.lineWidth = 2.2;
-      ctx.setLineDash([6, 5]);
-      drawRoundedRect(-30, -22, 60, 44, 8);
+      // Signature Option 3 Glowing Cyan Architectural Blueprint on the dirt!
+      const bpPulse = 0.72 + 0.25 * Math.sin(state.time * 4);
+      ctx.save();
+      ctx.rotate(-0.14);
+
+      const bpGlow = ctx.createRadialGradient(0, 0, 8, 0, 0, 48);
+      bpGlow.addColorStop(0, `rgba(102, 227, 255, ${(0.22 * bpPulse).toFixed(2)})`);
+      bpGlow.addColorStop(1, "rgba(102, 227, 255, 0)");
+      ctx.fillStyle = bpGlow;
+      ctx.beginPath();
+      ctx.arc(0, 0, 48, 0, Math.PI * 2);
       ctx.fill();
+
+      ctx.fillStyle = `rgba(90, 215, 245, ${(0.14 * bpPulse).toFixed(2)})`;
+      ctx.strokeStyle = `rgba(120, 236, 255, ${(0.88 * bpPulse).toFixed(2)})`;
+      ctx.lineWidth = 2.4;
+      drawRoundedRect(-30, -21, 60, 42, 3);
+      ctx.fill();
+      ctx.stroke();
+
+      // Blueprint schematic interior ridge & floor plan lines
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(-30, 0);
+      ctx.lineTo(30, 0);
+      ctx.moveTo(0, -21);
+      ctx.lineTo(0, 21);
       ctx.stroke();
       ctx.setLineDash([]);
 
-      const corners = [
-        [-28, -20],
-        [28, -20],
-        [-28, 20],
-        [28, 20],
-      ];
-      ctx.fillStyle = "#5e3c1f";
-      for (const [cx, cy] of corners) {
+      // Corner blueprint crosshairs
+      for (const [cx, cy] of [[-30, -21], [30, -21], [-30, 21], [30, 21]]) {
         ctx.beginPath();
-        ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 3, 0, Math.PI * 2);
+        ctx.fillStyle = "#b5f6ff";
         ctx.fill();
       }
+      ctx.restore();
 
       if (s.building) {
         const bw = 68;
-        ctx.fillStyle = "rgba(10, 18, 25, 0.9)";
-        drawRoundedRect(-bw / 2, -4, bw, 10, 5);
+        ctx.fillStyle = "#10161d";
+        ctx.strokeStyle = "#0a0d12";
+        ctx.lineWidth = 2.2;
+        drawRoundedRect(-bw / 2, -5, bw, 11, 4);
         ctx.fill();
-        ctx.fillStyle = "#ff9f2e";
-        drawRoundedRect(-bw / 2 + 2, -2, (bw - 4) * Math.min(1, s.buildProgress), 6, 3);
+        ctx.stroke();
+        ctx.fillStyle = "#f0a43b";
+        drawRoundedRect(-bw / 2 + 2, -3, (bw - 4) * Math.min(1, s.buildProgress), 7, 2);
         ctx.fill();
       }
       ctx.restore();
 
       const ready = state.inv.wood >= 4 && state.inv.leaves >= 3;
-      drawWorldSign(s.x, s.y - 35, "SHELTER: 4🪵 + 3🌿", obj.key === "shelter" || ready);
+      drawWorldSign(s.x, s.y - 35, "SHELTER (4W + 3L)", obj.key === "shelter" || ready);
       return;
     }
 
-    // Rugged Built Survival Lean-To Shelter!
-    ctx.fillStyle = "rgba(8, 12, 15, 0.42)";
+    // Built Hand-Inked Graphic Novel Survival Shelter!
+    ctx.fillStyle = "rgba(10, 12, 16, 0.45)";
     ctx.beginPath();
-    ctx.ellipse(2, 16, 40, 16, 0, 0, Math.PI * 2);
+    ctx.ellipse(4, 16, 40, 16, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Sleeping mat & supply tarp inside
-    ctx.fillStyle = "#4d5948";
-    ctx.strokeStyle = "#262e23";
-    ctx.lineWidth = 2;
+    // Woven ground mat
+    ctx.fillStyle = "#c99a5b";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.4;
     drawRoundedRect(-24, 6, 48, 18, 4);
     ctx.fill();
     ctx.stroke();
 
     // Heavy timber A-frame poles
-    ctx.strokeStyle = "#4f3119";
-    ctx.lineWidth = 6;
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 8;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(-30, 12);
@@ -2572,72 +2542,58 @@
     ctx.moveTo(30, 12);
     ctx.lineTo(22, -26);
     ctx.stroke();
+    ctx.strokeStyle = "#7a4c25";
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
 
-    // Deep jungle palm-thatch roof
-    ctx.fillStyle = "#215935";
-    ctx.strokeStyle = "#12361f";
-    ctx.lineWidth = 2.5;
-    drawRoundedRect(-35, -26, 70, 36, 8);
+    // Layered hand-inked palm thatch roof
+    ctx.fillStyle = "#2b6e3f";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 3;
+    drawRoundedRect(-35, -26, 70, 36, 7);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#2f7848";
+    ctx.fillStyle = "#3e8f52";
     for (let i = -24; i <= 24; i += 12) {
       ctx.beginPath();
-      ctx.ellipse(i, -12, 8, 14, 0.15, 0, Math.PI * 2);
+      ctx.ellipse(i, -12, 7.5, 13, 0.15, 0, Math.PI * 2);
       ctx.fill();
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
     }
 
-    // Ridge beam
-    ctx.strokeStyle = "#664021";
-    ctx.lineWidth = 5;
+    // Ridge pole with amber rim highlight
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 7;
     ctx.beginPath();
     ctx.moveTo(-36, -23);
     ctx.lineTo(36, -23);
     ctx.stroke();
+    ctx.strokeStyle = "#9c6638";
+    ctx.lineWidth = 4;
+    ctx.stroke();
 
-    // Glowing camp lantern at shelter entrance
-    const lanternGlow = ctx.createRadialGradient(22, 10, 2, 22, 10, 34 + state.twilightProgress * 30);
-    lanternGlow.addColorStop(0, "rgba(255, 195, 75, 0.78)");
+    // Warm glowing camp lantern at shelter entrance
+    const lanternGlow = ctx.createRadialGradient(22, 10, 2, 22, 10, 36 + state.twilightProgress * 32);
+    lanternGlow.addColorStop(0, "rgba(255, 200, 80, 0.8)");
     lanternGlow.addColorStop(1, "rgba(255, 160, 40, 0)");
     ctx.fillStyle = lanternGlow;
     ctx.beginPath();
-    ctx.arc(22, 10, 34 + state.twilightProgress * 30, 0, Math.PI * 2);
+    ctx.arc(22, 10, 36 + state.twilightProgress * 32, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.fillStyle = "#ffd166";
-    ctx.strokeStyle = "#6e4212";
-    ctx.lineWidth = 1.6;
+    ctx.fillStyle = "#ffe07d";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(22, 10, 5, 0, Math.PI * 2);
+    ctx.arc(22, 10, 5.2, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
     ctx.restore();
     drawWorldSign(s.x, s.y - 38, "BASE SHELTER ✓", false);
-  }
-
-  function drawRock(r) {
-    ctx.save();
-    ctx.translate(r.x, r.y);
-    ctx.fillStyle = "rgba(8, 12, 16, 0.35)";
-    ctx.beginPath();
-    ctx.ellipse(3, r.r * 0.45, r.r * 1.05, r.r * 0.55, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = "#485259";
-    ctx.strokeStyle = "#22292e";
-    ctx.lineWidth = 2.2;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, r.r, r.r * 0.75, -0.15, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-
-    ctx.fillStyle = "#66747d";
-    ctx.beginPath();
-    ctx.ellipse(-r.r * 0.25, -r.r * 0.22, r.r * 0.4, r.r * 0.22, -0.2, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
   }
 
   function drawDriftwood(d) {
@@ -2648,29 +2604,32 @@
 
     if (state.tools.axe) {
       const pulse = 0.5 + 0.5 * Math.sin(state.time * 4 + d.x);
-      ctx.strokeStyle = `rgba(255, 175, 60, ${(0.35 + pulse * 0.45).toFixed(2)})`;
+      ctx.strokeStyle = `rgba(240, 164, 59, ${(0.4 + pulse * 0.45).toFixed(2)})`;
       ctx.lineWidth = 2.6;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 24, 11, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 25, 11, 0, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.fillStyle = "rgba(12, 15, 18, 0.32)";
-    drawRoundedRect(-17, -2, 34, 10, 5);
+    ctx.fillStyle = "rgba(10, 12, 16, 0.35)";
+    drawRoundedRect(-18, -1, 36, 10, 5);
     ctx.fill();
 
-    ctx.fillStyle = "#7d5d3d";
-    ctx.strokeStyle = "#362514";
-    ctx.lineWidth = 2;
-    drawRoundedRect(-18, -6, 36, 11, 5);
+    ctx.fillStyle = "#8a623e";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.6;
+    drawRoundedRect(-19, -6, 38, 11, 5);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = "#5c4228";
-    ctx.lineWidth = 3;
+    // Comic ink bark lines
+    ctx.strokeStyle = "#2e1c0e";
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
-    ctx.moveTo(4, -4);
-    ctx.lineTo(11, -11);
+    ctx.moveTo(-10, -2);
+    ctx.lineTo(8, -2);
+    ctx.moveTo(-4, 2);
+    ctx.lineTo(12, 2);
     ctx.stroke();
     ctx.restore();
   }
@@ -2680,10 +2639,16 @@
       ctx.save();
       ctx.translate(lp.x, lp.y);
       ctx.fillStyle = "#2b6b3e";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 1.6;
       ctx.beginPath();
       ctx.ellipse(-4, 0, 5, 2.5, -0.4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.beginPath();
       ctx.ellipse(4, 0, 5, 2.5, 0.4, 0, Math.PI * 2);
       ctx.fill();
+      ctx.stroke();
       ctx.restore();
       return;
     }
@@ -2694,122 +2659,120 @@
 
     if (state.goals.crateOpened && !state.goals.shelterBuilt && state.inv.leaves < 3) {
       const pulse = 0.5 + 0.5 * Math.sin(state.time * 4 + lp.y);
-      ctx.strokeStyle = `rgba(70, 220, 125, ${(0.3 + pulse * 0.45).toFixed(2)})`;
-      ctx.lineWidth = 2.4;
+      ctx.strokeStyle = `rgba(95, 232, 145, ${(0.35 + pulse * 0.45).toFixed(2)})`;
+      ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(0, 0, 21, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    ctx.fillStyle = "rgba(8, 22, 14, 0.35)";
+    ctx.fillStyle = "rgba(10, 16, 12, 0.36)";
     ctx.beginPath();
-    ctx.ellipse(0, 6, 18, 9, 0, 0, Math.PI * 2);
+    ctx.ellipse(2, 6, 18, 9, 0, 0, Math.PI * 2);
     ctx.fill();
 
     for (let i = 0; i < 6; i++) {
       const a = (Math.PI * 2 * i) / 6 + sway;
       ctx.save();
       ctx.rotate(a);
-      ctx.fillStyle = i % 2 === 0 ? "#1f6b3a" : "#2e8a4e";
-      ctx.strokeStyle = "#103b1f";
-      ctx.lineWidth = 1.5;
+      ctx.fillStyle = i % 2 === 0 ? "#287a42" : "#3a9954";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
-      ctx.ellipse(11, 0, 12, 5.2, 0, 0, Math.PI * 2);
+      ctx.ellipse(11, 0, 12, 5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    ctx.fillStyle = "#52b36d";
+    ctx.fillStyle = "#69c776";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.arc(0, 0, 4, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
     ctx.restore();
   }
 
-  function drawPalmTree(x, y, opts = {}) {
-    const scale = opts.scale || 1;
-    const harvested = !!opts.harvested;
-    const marked = !!opts.marked;
-    const shake = opts.shake || 0;
-
+  function drawPalmTree(t) {
     ctx.save();
-    ctx.translate(x + (shake > 0 ? Math.sin(shake * 55) * 4 : 0), y);
-    ctx.scale(scale, scale);
+    ctx.translate(t.x + (t.shake > 0 ? Math.sin(t.shake * 55) * 4 : 0), t.y);
 
-    ctx.fillStyle = "rgba(8, 16, 12, 0.34)";
+    ctx.fillStyle = "rgba(10, 14, 16, 0.36)";
     ctx.beginPath();
-    ctx.ellipse(6, 9, harvested ? 14 : 28, harvested ? 7 : 13, 0, 0, Math.PI * 2);
+    ctx.ellipse(6, 8, t.harvested ? 13 : 24, t.harvested ? 6 : 11, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    if (harvested) {
-      ctx.fillStyle = "#5e3e22";
-      ctx.strokeStyle = "#2b1a0c";
-      ctx.lineWidth = 2;
+    if (t.harvested) {
+      ctx.fillStyle = "#6e4727";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(0, 2, 12, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 2, 11, 6.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = "#a88255";
+      ctx.fillStyle = "#cca068";
       ctx.beginPath();
-      ctx.ellipse(0, -3, 11, 6, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, -3, 10, 5.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
       return;
     }
 
-    ctx.strokeStyle = "#6b4728";
-    ctx.lineWidth = 11;
+    // Bold inked curved trunk
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 14;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(0, 4);
     ctx.quadraticCurveTo(-5, -14, 2, -32);
     ctx.stroke();
 
-    ctx.strokeStyle = "#422a15";
-    ctx.lineWidth = 2;
-    for (let ty = -4; ty >= -26; ty -= 7) {
-      ctx.beginPath();
-      ctx.moveTo(-4, ty);
-      ctx.lineTo(4, ty);
-      ctx.stroke();
-    }
+    ctx.strokeStyle = "#8a5c34";
+    ctx.lineWidth = 9;
+    ctx.stroke();
 
-    // Signal-orange tactical tape around harvestable trees
-    if (marked) {
-      ctx.strokeStyle = state.tools.axe ? "#ff9f2e" : "#b87a3d";
-      ctx.lineWidth = 4.5;
-      ctx.beginPath();
-      ctx.moveTo(-5, -12);
-      ctx.lineTo(5, -12);
-      ctx.stroke();
-    }
+    // Amber chop marker band
+    ctx.strokeStyle = state.tools.axe ? "#f0a43b" : "#b87e42";
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.moveTo(-5, -12);
+    ctx.lineTo(5, -12);
+    ctx.stroke();
 
-    const sway = Math.sin(state.time * 2.1 + x * 0.03) * 0.07;
+    const sway = Math.sin(state.time * 2.1 + t.x * 0.03) * 0.07;
     ctx.translate(2, -34);
 
-    ctx.fillStyle = "#4a2c14";
+    // Inked coconuts
+    ctx.fillStyle = "#5c3518";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(-4, 4, 4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
     ctx.arc(4, 5, 4, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
+    // Hand-inked swaying fronds
     for (let i = 0; i < 6; i++) {
       const a = (Math.PI * 2 * i) / 6 + sway;
       ctx.save();
       ctx.rotate(a);
-      ctx.fillStyle = i % 2 === 0 ? "#1a5932" : "#287544";
-      ctx.strokeStyle = "#0e331c";
-      ctx.lineWidth = 1.6;
+      ctx.fillStyle = i % 2 === 0 ? "#246e3b" : "#378f4e";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2.4;
       ctx.beginPath();
-      ctx.ellipse(17, 0, 19, 7, 0, 0, Math.PI * 2);
+      ctx.ellipse(16, 0, 18, 6.5, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
-
     ctx.restore();
   }
 
@@ -2820,14 +2783,14 @@
     ctx.save();
     ctx.translate(p.x, p.y);
 
-    // Subtle directional headlamp / flashlight beam at nightfall!
+    // Directional headlamp beam during twilight/nightfall
     if (state.twilightProgress > 0.1) {
       const ang = Math.atan2(p.facingY, p.facingX);
       ctx.save();
       ctx.rotate(ang);
       const cone = ctx.createRadialGradient(8, 0, 6, 65, 0, 95);
-      cone.addColorStop(0, `rgba(255, 238, 190, ${(state.twilightProgress * 0.34).toFixed(2)})`);
-      cone.addColorStop(1, "rgba(255, 238, 190, 0)");
+      cone.addColorStop(0, `rgba(255, 232, 175, ${(state.twilightProgress * 0.36).toFixed(2)})`);
+      cone.addColorStop(1, "rgba(255, 232, 175, 0)");
       ctx.fillStyle = cone;
       ctx.beginPath();
       ctx.moveTo(6, -6);
@@ -2839,107 +2802,101 @@
       ctx.restore();
     }
 
-    // Ground shadow / wading splash ring
     if (p.wading) {
-      ctx.strokeStyle = "rgba(185, 235, 250, 0.72)";
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = "rgba(235, 248, 252, 0.78)";
+      ctx.lineWidth = 2.2;
       ctx.beginPath();
       ctx.ellipse(0, 10, 16, 7, 0, 0, Math.PI * 2);
       ctx.stroke();
     } else {
-      ctx.fillStyle = "rgba(6, 10, 14, 0.38)";
+      ctx.fillStyle = "rgba(10, 12, 16, 0.42)";
       ctx.beginPath();
       ctx.ellipse(0, 11, 14, 6.5, 0, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Tactical olive field pack + radio antenna
-    ctx.fillStyle = "#3e4d3a";
-    ctx.strokeStyle = "#1c241a";
-    ctx.lineWidth = 2;
+    // Hand-inked explorer backpack (Option 3 silhouette!)
+    ctx.fillStyle = "#59694c";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.4;
     drawRoundedRect(-9 - p.facingX * 4, -8 - bob - p.facingY * 3, 18, 13, 4);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = "#95a8b5";
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.moveTo(-5 - p.facingX * 4, -9 - bob);
-    ctx.lineTo(-7 - p.facingX * 4, -22 - bob);
-    ctx.stroke();
-
     // Boots
     const step = p.moving ? Math.sin(p.walkPhase) * 4.5 : 0;
-    ctx.fillStyle = "#22272c";
+    ctx.fillStyle = "#2b241d";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.ellipse(-5, 9 + step * 0.5, 4.5, 3.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.beginPath();
     ctx.ellipse(5, 9 - step * 0.5, 4.5, 3.2, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
 
-    // Dark charcoal tactical survivor jacket with amber trim
-    ctx.fillStyle = "#2b3945";
-    ctx.strokeStyle = "#121a21";
-    ctx.lineWidth = 2.2;
+    // Khaki/charcoal graphic-novel adventure jacket
+    ctx.fillStyle = "#8a7554";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.6;
     ctx.beginPath();
     ctx.ellipse(0, 0 - bob, 12, 11, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.strokeStyle = "#e87822";
-    ctx.lineWidth = 2;
+    // Dark backpack straps
+    ctx.strokeStyle = "#241d15";
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.moveTo(-6, -6 - bob);
-    ctx.lineTo(-6, 5 - bob);
-    ctx.moveTo(6, -6 - bob);
-    ctx.lineTo(6, 5 - bob);
+    ctx.moveTo(-5.5, -6 - bob);
+    ctx.lineTo(-5.5, 5 - bob);
+    ctx.moveTo(5.5, -6 - bob);
+    ctx.lineTo(5.5, 5 - bob);
     ctx.stroke();
 
-    // Head + dark tactical cap
-    ctx.fillStyle = "#e6be94";
-    ctx.strokeStyle = "#5c3f26";
-    ctx.lineWidth = 1.8;
+    // Head + rugged explorer hair
+    ctx.fillStyle = "#f0c596";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
-    ctx.arc(0, -10 - bob, 9, 0, Math.PI * 2);
+    ctx.arc(0, -10 - bob, 8.8, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#1d2830";
-    ctx.strokeStyle = "#0e151a";
-    ctx.lineWidth = 1.8;
+    ctx.fillStyle = "#2b211a";
     ctx.beginPath();
-    ctx.arc(0, -13 - bob, 9.2, Math.PI, Math.PI * 2);
+    ctx.arc(0, -13 - bob, 9, Math.PI * 0.95, Math.PI * 2.05);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Cap visor pointing toward facing direction
-    ctx.fillStyle = "#2a3945";
-    ctx.beginPath();
-    ctx.ellipse(p.facingX * 5, -12 - bob + p.facingY * 2.5, 7.5, 4, 0, 0, Math.PI * 2);
-    ctx.fill();
-
-    // Axe swing animation
+    // Camp axe chop swing
     if (p.actionAnim > 0 && p.actionType === "chop") {
       const swing = Math.sin((p.actionAnim / 0.32) * Math.PI) * 1.15;
       ctx.save();
       ctx.translate(p.facingX * 10, -4 - bob + p.facingY * 6);
       ctx.rotate(Math.atan2(p.facingY, p.facingX) - 0.6 + swing);
-      ctx.strokeStyle = "#6e4626";
-      ctx.lineWidth = 3.5;
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 5.5;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(17, 0);
       ctx.stroke();
-      ctx.fillStyle = "#c8d4dc";
-      ctx.strokeStyle = "#3f4c54";
-      ctx.lineWidth = 1.5;
-      ctx.fillRect(12, -6, 6, 8);
-      ctx.strokeRect(12, -6, 6, 8);
+      ctx.strokeStyle = "#b57c45";
+      ctx.lineWidth = 2.6;
+      ctx.stroke();
+      ctx.fillStyle = "#c8d6e0";
+      ctx.strokeStyle = "#0a0d12";
+      ctx.lineWidth = 2;
+      ctx.fillRect(12, -6, 6.5, 8.5);
+      ctx.strokeRect(12, -6, 6.5, 8.5);
       ctx.restore();
     }
 
-    // Slowed splash droplets when bumped by shark
     if (p.sharkSlowTimer > 0) {
-      ctx.fillStyle = "#7ee2ff";
+      ctx.fillStyle = "#9ef0ff";
       const sp = state.time * 8;
       ctx.beginPath();
       ctx.arc(Math.cos(sp) * 16, -18 + Math.sin(sp) * 4, 3, 0, Math.PI * 2);
@@ -2950,7 +2907,7 @@
     ctx.restore();
 
     if (state.hunger <= 0 && state.mode === "playing") {
-      drawWorldSign(p.x, p.y - 38, "LOW ENERGY — PRESS F TO EAT", true);
+      drawWorldSign(p.x, p.y - 38, "LOW ENERGY — PRESS F", true);
     }
   }
 
@@ -2962,13 +2919,15 @@
     const rodTipY = p.y - 16 + state.fishing.dirY * 18;
 
     ctx.save();
-    // Sleek dark fishing rod pointing 360° toward cast target
-    ctx.strokeStyle = "#6e4926";
-    ctx.lineWidth = 3.2;
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 5.2;
     ctx.lineCap = "round";
     ctx.beginPath();
     ctx.moveTo(p.x + state.fishing.dirX * 6, p.y - 6 + state.fishing.dirY * 4);
     ctx.lineTo(rodTipX, rodTipY);
+    ctx.stroke();
+    ctx.strokeStyle = "#b57c45";
+    ctx.lineWidth = 2.5;
     ctx.stroke();
 
     const isBiting = state.fishing.phase === "biting";
@@ -2977,49 +2936,35 @@
       state.fishing.bobberY +
       (isBiting ? 6 + Math.sin(state.time * 22) * 3 : Math.sin(state.time * 4) * 2.5);
 
-    ctx.strokeStyle = "rgba(215, 240, 255, 0.8)";
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "rgba(240, 248, 255, 0.85)";
+    ctx.lineWidth = 1.6;
     ctx.beginPath();
     ctx.moveTo(rodTipX, rodTipY);
     ctx.quadraticCurveTo((rodTipX + bx) / 2, Math.min(rodTipY, by) + 22, bx, by);
     ctx.stroke();
 
-    // High-visibility tactical bobber
-    ctx.fillStyle = "#ff4d3d";
-    ctx.strokeStyle = "#4d0e09";
-    ctx.lineWidth = 1.6;
+    ctx.fillStyle = "#e3503b";
+    ctx.strokeStyle = "#0a0d12";
+    ctx.lineWidth = 2.2;
     ctx.beginPath();
-    ctx.arc(bx, by, 6.5, Math.PI, 0);
+    ctx.arc(bx, by, 6.8, Math.PI, 0);
     ctx.fill();
     ctx.stroke();
 
-    ctx.fillStyle = "#eef7fc";
+    ctx.fillStyle = "#f4ead6";
     ctx.beginPath();
-    ctx.arc(bx, by, 6.5, 0, Math.PI);
+    ctx.arc(bx, by, 6.8, 0, Math.PI);
     ctx.fill();
     ctx.stroke();
 
     if (isBiting) {
       const pop = 1 + Math.sin(state.time * 16) * 0.06;
-      // Keep callout safely inside canvas bounds even when fishing on extreme edges!
       const callX = Math.max(92, Math.min(W - 92, bx));
       const callY = Math.max(46, Math.min(H - 46, by - 36));
       ctx.save();
       ctx.translate(callX, callY);
       ctx.scale(pop, pop);
-
-      ctx.fillStyle = "#ff9f2e";
-      ctx.strokeStyle = "#fff1cf";
-      ctx.lineWidth = 2.5;
-      drawRoundedRect(-78, -17, 156, 33, 10);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = "#170b02";
-      ctx.font = "900 14px 'Segoe UI', sans-serif";
-      ctx.textAlign = "center";
-      ctx.textBaseline = "middle";
-      ctx.fillText("🐟 FISH BITING! [E]", 0, 0);
+      drawComicCallout(0, 0, "FISH BITING! PRESS [E]", "#f0a43b", "#140a02");
       ctx.restore();
     }
 
@@ -3034,16 +2979,21 @@
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, pt.r, 0, Math.PI * 2);
       ctx.fill();
+      if (pt.inked) {
+        ctx.strokeStyle = "#0a0d12";
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
     for (const ft of state.floatingTexts) {
       ctx.save();
       ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
-      ctx.font = "900 14px 'Segoe UI', sans-serif";
+      ctx.font = "900 14px 'Trebuchet MS', sans-serif";
       ctx.textAlign = "center";
-      ctx.lineWidth = 4;
-      ctx.strokeStyle = "rgba(8, 14, 20, 0.9)";
+      ctx.lineWidth = 4.5;
+      ctx.strokeStyle = "#0a0d12";
       ctx.strokeText(ft.text, ft.x, ft.y);
       ctx.fillStyle = ft.color;
       ctx.fillText(ft.text, ft.x, ft.y);
@@ -3054,36 +3004,35 @@
   function drawAtmosphereAndNightfall() {
     ctx.save();
 
-    // Moody dusk vignette (always active for mature cinematic depth!)
-    const vig = ctx.createRadialGradient(W * 0.48, H * 0.5, 240, W * 0.5, H * 0.5, W * 0.68);
+    // Subtle graphic-novel vignette framing the island
+    const vig = ctx.createRadialGradient(W * 0.48, H * 0.5, 250, W * 0.5, H * 0.5, W * 0.68);
     vig.addColorStop(0, "rgba(0, 0, 0, 0)");
-    vig.addColorStop(1, "rgba(4, 10, 18, 0.44)");
+    vig.addColorStop(1, "rgba(8, 12, 20, 0.36)");
     ctx.fillStyle = vig;
     ctx.fillRect(0, 0, W, H);
 
-    // Deeper nightfall after winning
+    // Rich indigo graphic-novel nightfall once all 4 objectives are finished
     if (state.twilightProgress > 0.01) {
       const a = state.twilightProgress;
-      ctx.fillStyle = `rgba(8, 14, 30, ${(a * 0.42).toFixed(3)})`;
+      ctx.fillStyle = `rgba(12, 16, 36, ${(a * 0.42).toFixed(3)})`;
       ctx.fillRect(0, 0, W, H);
 
       const fire = state.stations.campfire;
-      const fGrad = ctx.createRadialGradient(fire.x, fire.y, 12, fire.x, fire.y, 185);
-      fGrad.addColorStop(0, `rgba(255, 155, 50, ${(a * 0.42).toFixed(3)})`);
-      fGrad.addColorStop(1, "rgba(255, 120, 30, 0)");
+      const fGrad = ctx.createRadialGradient(fire.x, fire.y, 12, fire.x, fire.y, 195);
+      fGrad.addColorStop(0, `rgba(255, 168, 65, ${(a * 0.46).toFixed(3)})`);
+      fGrad.addColorStop(1, "rgba(255, 130, 35, 0)");
       ctx.fillStyle = fGrad;
       ctx.beginPath();
-      ctx.arc(fire.x, fire.y, 185, 0, Math.PI * 2);
+      ctx.arc(fire.x, fire.y, 195, 0, Math.PI * 2);
       ctx.fill();
 
-      // Drifting glowing embers / fireflies in the night air
       for (const ff of state.embers) {
         const fx = ff.x + Math.cos(state.time * 0.9 + ff.phase) * ff.r;
         const fy = ff.y + Math.sin(state.time * 1.2 + ff.phase) * (ff.r * 0.6);
         const glow = 0.4 + 0.6 * Math.sin(state.time * 4.2 + ff.phase * 2);
-        ctx.fillStyle = `rgba(255, 200, 95, ${(a * glow).toFixed(2)})`;
+        ctx.fillStyle = `rgba(255, 205, 95, ${(a * glow).toFixed(2)})`;
         ctx.beginPath();
-        ctx.arc(fx, fy, 2.8, 0, Math.PI * 2);
+        ctx.arc(fx, fy, 3, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -3098,39 +3047,26 @@
       ctx.translate((Math.random() - 0.5) * mag, (Math.random() - 0.5) * mag);
     }
 
-    drawWorldBackground();
+    drawPaintedIslandBackdrop();
     drawLagoonLife();
     drawPier();
 
-    // Subtle 360° shore hint when player needs fish
     const obj = getCurrentObjective();
     if (obj.key === "fish" && state.inv.fish === 0 && !state.stations.campfire.cooking) {
-      drawWorldSign(PIER.x + PIER.w / 2, PIER.y - 14, "PIER (OR FISH ANY SHORE!)", true);
-    } else {
-      drawWorldSign(PIER.x + PIER.w / 2, PIER.y - 14, "WOODEN PIER", false);
+      drawWorldSign(PIER.x + PIER.w / 2, PIER.y - 16, "PIER (OR FISH ANY SHORE!)", true);
     }
 
     for (const dw of state.driftwood) drawDriftwood(dw);
     for (const lp of state.leafPlants) drawLeafPlant(lp);
 
     const drawList = [];
-    for (const r of ROCKS) {
-      drawList.push({ y: r.y, fn: () => drawRock(r) });
-    }
-    drawList.push({ y: PLANE_WRECK.y, fn: drawPlaneWreck });
+    drawList.push({ y: PLANE_WRECK.y, fn: drawPlaneWreckAndFlare });
     drawList.push({ y: state.stations.crate.y, fn: drawCrate });
     drawList.push({ y: state.stations.craftBench.y, fn: drawCraftBench });
     drawList.push({ y: state.stations.campfire.y, fn: drawCampfire });
     drawList.push({ y: state.stations.shelter.y, fn: drawShelter });
-
-    for (const sp of SCENIC_PALMS) {
-      drawList.push({ y: sp.y, fn: () => drawPalmTree(sp.x, sp.y, { scale: sp.scale }) });
-    }
     for (const t of state.trees) {
-      drawList.push({
-        y: t.y,
-        fn: () => drawPalmTree(t.x, t.y, { marked: true, harvested: t.harvested, shake: t.shake }),
-      });
+      drawList.push({ y: t.y, fn: () => drawPalmTree(t) });
     }
     drawList.push({ y: state.player.y, fn: drawPlayer });
 
@@ -3152,7 +3088,7 @@
     }
   }
 
-  // --- Game Lifecycle ---
+  // --- Lifecycle ---
   function startNewGame(startWithFlight = true) {
     state = createInitialState();
     ui.toastContainer.innerHTML = "";
@@ -3165,7 +3101,7 @@
       showToast("Flight 407 departing NYC! Use WASD / Arrows to pilot through the storm!", "normal", 4200);
     } else {
       state.mode = "playing";
-      showToast("Back on Castaway Cove! Loot the Supply Crate at the campsite.", "good", 3800);
+      showToast("Back on Castaway Cove! Loot the Supply Crate in the clearing.", "good", 3800);
     }
     syncHUD();
   }
@@ -3178,7 +3114,7 @@
     syncHUD();
   }
 
-  // --- Event Listeners ---
+  // --- Input Events ---
   window.addEventListener("keydown", (e) => {
     if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space"].includes(e.code)) {
       e.preventDefault();
@@ -3242,7 +3178,7 @@
 
   ui.btnSound.addEventListener("click", () => {
     const muted = sfx.toggleMute();
-    ui.btnSound.textContent = muted ? "🔇" : "🔊";
+    ui.btnSound.textContent = muted ? "SFX OFF" : "SFX ON";
     ui.btnSound.blur();
   });
 
@@ -3256,7 +3192,6 @@
     ui.btnEatCooked.blur();
   });
 
-  // --- Main Loop ---
   function loop(timestamp) {
     if (!lastTime) lastTime = timestamp;
     const dt = Math.min(0.05, (timestamp - lastTime) / 1000);

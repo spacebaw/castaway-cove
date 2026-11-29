@@ -8,26 +8,31 @@
 </head>
 <body>
   <div id="app" class="game-shell">
-    <!-- Top Tactical HUD -->
+    <!-- Top Graphic Novel HUD -->
     <header class="hud-top" aria-label="Mission status">
-      <div class="objective-card" aria-live="polite">
+      <div class="brand-and-objective">
         <div class="objective-header">
-          <span class="objective-badge">OBJECTIVE</span>
+          <span class="brand-tag">CASTAWAY COVE</span>
           <div class="goal-pills" id="goal-pills" aria-label="Survival checklist">
-            <span class="goal-pill" data-goal="crate" title="Open the supply crate">1. CRATE</span>
-            <span class="goal-pill" data-goal="rod" title="Craft a fishing rod">2. ROD</span>
-            <span class="goal-pill" data-goal="fish" title="Catch &amp; cook 2 fish">3. FISH (0/2)</span>
-            <span class="goal-pill" data-goal="shelter" title="Build a shelter">4. SHELTER</span>
+            <span class="goal-pill" data-goal="crate">1. CRATE</span>
+            <span class="goal-pill" data-goal="rod">2. ROD</span>
+            <span class="goal-pill" data-goal="fish">3. FISH (0/2)</span>
+            <span class="goal-pill" data-goal="shelter">4. SHELTER</span>
           </div>
         </div>
-        <div id="objective-text" class="objective-text">Depart NYC and survive the Atlantic crossing.</div>
+        <div id="objective-text" class="objective-text">Depart NYC and survive the Atlantic storm.</div>
       </div>
 
       <div class="status-cluster">
-        <!-- Energy / Hunger Meter -->
-        <div class="hunger-card" title="Watch your stamina! Eat rations or cooked fish to stay fast.">
+        <!-- Energy / Hunger Meter with custom inked icon -->
+        <div class="hunger-card" title="Keep your energy up! Eat your ration snack or cooked fish with F or by clicking it.">
           <div class="hunger-label-row">
-            <span class="hunger-title">⚡ ENERGY</span>
+            <span class="hunger-title">
+              <svg class="hud-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M13.5 2L5 13h6l-1.5 9L19 10h-6l.5-8z" fill="#f3a83b" stroke="#0b0e13" stroke-width="2" stroke-linejoin="round"/>
+              </svg>
+              ENERGY
+            </span>
             <span id="hunger-value" class="hunger-value">100%</span>
           </div>
           <div class="hunger-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hunger-bar-role">
@@ -36,16 +41,43 @@
           <div id="hunger-hint" class="hunger-hint">Full speed</div>
         </div>
 
-        <!-- Gear + Controls -->
+        <!-- Time-of-day Dusk/Night Dial + Gear & Buttons -->
         <div class="tools-and-actions">
-          <div class="tools-row" aria-label="Gear">
-            <span id="tool-axe" class="tool-badge locked" title="Survival Axe (in Supply Crate)">🪓 AXE</span>
-            <span id="tool-rod" class="tool-badge locked" title="Fishing Rod (craft at Campsite)">🎣 ROD</span>
+          <div class="tools-row" aria-label="Equipped gear">
+            <span id="tool-axe" class="tool-badge locked" title="Camp Axe (Supply Crate)">
+              <svg class="hud-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M5 19L15 9" stroke="#c88a4b" stroke-width="3" stroke-linecap="round"/>
+                <path d="M13 5c3.5 0 6 2 6 5-2 1.5-4.5 1.5-6.5 0L13 5z" fill="#b8c9d6" stroke="#0b0e13" stroke-width="1.8" stroke-linejoin="round"/>
+              </svg>
+              AXE
+            </span>
+            <span id="tool-rod" class="tool-badge locked" title="Fishing Rod (Craft at Stump)">
+              <svg class="hud-svg" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M4 20Q11 9 19 4" fill="none" stroke="#c88a4b" stroke-width="2.6" stroke-linecap="round"/>
+                <path d="M19 4v11" stroke="#d9effa" stroke-width="1.4" stroke-dasharray="2 1"/>
+                <circle cx="19" cy="17" r="2.6" fill="#e8523f" stroke="#0b0e13" stroke-width="1.4"/>
+              </svg>
+              ROD
+            </span>
           </div>
           <div class="action-buttons">
-            <button id="btn-sound" class="icon-btn" type="button" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
-            <button id="btn-restart-hud" class="small-btn" type="button" title="Restart Mission">↻ RESTART</button>
+            <button id="btn-sound" class="icon-btn" type="button" title="Toggle Sound" aria-label="Toggle Sound">SFX ON</button>
+            <button id="btn-restart-hud" class="small-btn" type="button" title="Restart Mission">RESTART</button>
           </div>
+        </div>
+
+        <!-- Dusk/Night Dial inspired by graphic-novel survival UI -->
+        <div class="phase-dial-card" title="First Night Progress">
+          <svg class="phase-dial-svg" viewBox="0 0 44 44" aria-hidden="true">
+            <circle cx="22" cy="22" r="19" fill="#18232e" stroke="#0a0d12" stroke-width="3"/>
+            <path d="M3 22 A19 19 0 0 1 41 22 Z" fill="#d97b34"/>
+            <path d="M3 22 A19 19 0 0 0 41 22 Z" fill="#1a2c3d"/>
+            <circle cx="22" cy="14" r="5" fill="#ffd166" stroke="#0a0d12" stroke-width="1.5"/>
+            <path d="M24 29a4.5 4.5 0 1 1-4.5-4.5 3.6 3.6 0 0 0 4.5 4.5z" fill="#b8d8f0"/>
+            <line x1="3" y1="22" x2="41" y2="22" stroke="#0a0d12" stroke-width="2.5"/>
+            <circle cx="22" cy="22" r="19" fill="none" stroke="#e59d3c" stroke-width="2"/>
+          </svg>
+          <span id="phase-label" class="phase-label">DUSK</span>
         </div>
       </div>
     </header>
@@ -53,10 +85,10 @@
     <!-- Main Play Area -->
     <main class="stage-wrap">
       <div class="canvas-frame">
-        <canvas id="game-canvas" width="1120" height="660" aria-label="Castaway Cove survival island"></canvas>
+        <canvas id="game-canvas" width="1120" height="625" aria-label="Castaway Cove graphic novel survival world"></canvas>
 
-        <!-- Flight Skip Button (only visible during flight interstitial) -->
-        <button id="btn-skip-flight" class="skip-flight-btn hidden" type="button">Skip Flight ⏭</button>
+        <!-- Skip Flight Button -->
+        <button id="btn-skip-flight" class="skip-flight-btn hidden" type="button">SKIP FLIGHT ⏭</button>
 
         <!-- On-screen Interaction Prompt -->
         <div id="interact-prompt" class="interact-prompt hidden" aria-live="polite">
@@ -64,23 +96,23 @@
           <span id="interact-prompt-text">Open Supply Crate</span>
         </div>
 
-        <!-- Tactical Toast Message Banner -->
+        <!-- Toast Messages -->
         <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
         <!-- Start Screen Overlay -->
         <div id="start-screen" class="overlay-screen">
           <div class="modal-card start-card">
-            <div class="title-ribbon">✈️ FLIGHT 407 // NYC → ATLANTIC</div>
+            <div class="title-ribbon">ISSUE #01 // FLIGHT 407 — NYC TO ATLANTIC</div>
             <h1 class="game-title">CASTAWAY COVE<span class="subtitle-line">FIRST NIGHT</span></h1>
             <p class="story-blurb">
-              Take off from New York City into a gathering Atlantic storm. Dodge lightning, guide your crippled plane
-              onto the beach at Castaway Cove, and survive your first night on the island.
+              Take off from New York City into a rolling Atlantic storm. Dodge lightning cells, bring your crippled
+              bush plane down onto the beach, and survive your first night on Castaway Cove.
             </p>
 
             <div class="controls-grid" aria-label="Game controls">
               <div class="control-item">
                 <div class="control-keys"><span class="keycap">W</span><span class="keycap">A</span><span class="keycap">S</span><span class="keycap">D</span> <span class="or-text">or</span> <span class="keycap">←↑↓→</span></div>
-                <div class="control-desc">Fly plane &amp; explore island</div>
+                <div class="control-desc">Pilot plane &amp; explore island</div>
               </div>
               <div class="control-item">
                 <div class="control-keys"><span class="keycap">E</span></div>
@@ -93,11 +125,11 @@
             </div>
 
             <div class="checklist-preview">
-              <span>✈️ Survive the Flight</span>
-              <span>📦 Open Crate</span>
-              <span>🎣 Craft Rod</span>
-              <span>🐟 Cook 2 Fish</span>
-              <span>🛖 Build Shelter</span>
+              <span>SURVIVE FLIGHT</span>
+              <span>LOOT CRATE</span>
+              <span>CRAFT ROD</span>
+              <span>COOK 2 FISH</span>
+              <span>BUILD SHELTER</span>
             </div>
 
             <button id="btn-start" class="primary-btn" type="button">LAUNCH FROM NYC</button>
@@ -107,60 +139,89 @@
         <!-- Win Screen Overlay -->
         <div id="win-screen" class="overlay-screen hidden">
           <div class="modal-card win-card">
-            <div class="win-stars" aria-hidden="true">🔥 🌙 ⭐</div>
+            <div class="title-ribbon win-ribbon">FIRST NIGHT SURVIVED</div>
             <h2 class="win-title">You made it through your first night!</h2>
             <p class="win-blurb">
-              The storm has passed, your campfire burns bright beside the wreckage, your shelter is locked down, and
-              dinner is ready. Mission accomplished, survivor.
+              The storm has cleared, the campfire holds back the dark, your shelter stands ready, and dinner is done.
+              Great work surviving Castaway Cove.
             </p>
             <div class="win-summary">
-              <div class="win-badge">✈️ Survived Crash Landing</div>
-              <div class="win-badge">📦 Supply Crate Looted</div>
-              <div class="win-badge">🎣 Fishing Rod Crafted</div>
-              <div class="win-badge">🔥 2 Fish Caught &amp; Cooked</div>
-              <div class="win-badge win-badge-wide">🛖 Island Shelter Built</div>
+              <div class="win-badge">✓ Crash Landing Survived</div>
+              <div class="win-badge">✓ Supply Crate Looted</div>
+              <div class="win-badge">✓ Fishing Rod Crafted</div>
+              <div class="win-badge">✓ 2 Fish Caught &amp; Cooked</div>
+              <div class="win-badge win-badge-wide">✓ Island Shelter Constructed</div>
             </div>
             <div class="win-actions">
-              <button id="btn-keep-exploring" class="secondary-btn" type="button">Keep Exploring</button>
-              <button id="btn-play-again" class="primary-btn" type="button">Play Again</button>
+              <button id="btn-keep-exploring" class="secondary-btn" type="button">KEEP EXPLORING</button>
+              <button id="btn-play-again" class="primary-btn" type="button">PLAY AGAIN</button>
             </div>
           </div>
         </div>
       </div>
     </main>
 
-    <!-- Bottom Tactical Inventory Bar -->
+    <!-- Bottom Graphic Novel Inventory Bar (100% custom inked SVG icons) -->
     <footer class="hud-bottom" aria-label="Inventory">
       <div class="inventory-bar">
-        <div class="inv-slot" title="Wood (from crate, driftwood &amp; marked trees)">
-          <span class="inv-icon" aria-hidden="true">🪵</span>
-          <span class="inv-label">Wood</span>
+        <div class="inv-slot" title="Wood (from crate, driftwood &amp; marked palm trees)">
+          <svg class="inv-svg" viewBox="0 0 28 28" aria-hidden="true">
+            <rect x="3" y="9" width="19" height="10" rx="4" fill="#9c6638" stroke="#0b0e13" stroke-width="2.2"/>
+            <ellipse cx="21" cy="14" rx="4" ry="5" fill="#d9a86c" stroke="#0b0e13" stroke-width="2"/>
+            <line x1="7" y1="12" x2="14" y2="12" stroke="#5e391b" stroke-width="1.6" stroke-linecap="round"/>
+            <line x1="9" y1="16" x2="15" y2="16" stroke="#5e391b" stroke-width="1.6" stroke-linecap="round"/>
+          </svg>
+          <span class="inv-label">WOOD</span>
           <span id="inv-wood" class="inv-count">0</span>
         </div>
-        <div class="inv-slot" title="Palm Leaves (from jungle plants)">
-          <span class="inv-icon" aria-hidden="true">🌿</span>
-          <span class="inv-label">Palm Leaves</span>
+
+        <div class="inv-slot" title="Palm Leaves (from jungle fern plants)">
+          <svg class="inv-svg" viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M5 23C6 12 13 6 23 5c-1 10-7 17-18 18z" fill="#3a8f4d" stroke="#0b0e13" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M6 22L21 7" stroke="#184723" stroke-width="1.8" stroke-linecap="round"/>
+            <path d="M11 17l-2-5M15 13l-2-4M14 14l5 1" stroke="#184723" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <span class="inv-label">LEAVES</span>
           <span id="inv-leaves" class="inv-count">0</span>
         </div>
-        <div class="inv-slot" title="Rope (found in the Supply Crate)">
-          <span class="inv-icon" aria-hidden="true">🪢</span>
-          <span class="inv-label">Rope</span>
+
+        <div class="inv-slot" title="Rope (from Supply Crate)">
+          <svg class="inv-svg" viewBox="0 0 28 28" aria-hidden="true">
+            <ellipse cx="14" cy="14" rx="9" ry="7.5" fill="none" stroke="#0b0e13" stroke-width="6.5"/>
+            <ellipse cx="14" cy="14" rx="9" ry="7.5" fill="none" stroke="#d4a66a" stroke-width="3.2"/>
+            <ellipse cx="14" cy="14" rx="5" ry="4" fill="none" stroke="#9e723d" stroke-width="2"/>
+          </svg>
+          <span class="inv-label">ROPE</span>
           <span id="inv-rope" class="inv-count">0</span>
         </div>
-        <div class="inv-slot" title="Raw Fish (fish anywhere along the island shore, cook at campfire)">
-          <span class="inv-icon" aria-hidden="true">🐟</span>
-          <span class="inv-label">Fish</span>
+
+        <div class="inv-slot" title="Raw Fish (fish 360° around any shoreline, cook at campfire)">
+          <svg class="inv-svg" viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M4 14c4-6 11-7 16-2l4-4v12l-4-4c-5 5-12 4-16-2z" fill="#5fb8c9" stroke="#0b0e13" stroke-width="2.2" stroke-linejoin="round"/>
+            <circle cx="9.5" cy="13" r="1.5" fill="#0b0e13"/>
+          </svg>
+          <span class="inv-label">FISH</span>
           <span id="inv-fish" class="inv-count">0</span>
         </div>
+
         <button id="btn-eat-cooked" class="inv-slot inv-clickable" type="button" title="Click or press F to eat a Cooked Fish (+65% energy)">
-          <span class="inv-icon" aria-hidden="true">🍖</span>
-          <span class="inv-label">Cooked Fish</span>
+          <svg class="inv-svg" viewBox="0 0 28 28" aria-hidden="true">
+            <path d="M4 16c4-6 11-7 16-2l4-4v12l-4-4c-5 5-12 4-16-2z" fill="#e68a35" stroke="#0b0e13" stroke-width="2.2" stroke-linejoin="round"/>
+            <path d="M10 12l2 6M14 11l2 7" stroke="#5e2a08" stroke-width="1.6" stroke-linecap="round"/>
+            <path d="M11 6c0-2 2-2 2-4M16 7c0-2 2-2 2-4" stroke="#ffd89c" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+          </svg>
+          <span class="inv-label">COOKED</span>
           <span id="inv-cooked" class="inv-count">0</span>
           <span class="eat-tag">EAT</span>
         </button>
+
         <button id="btn-eat-snack" class="inv-slot inv-clickable" type="button" title="Click or press F to eat your Ration Snack (+45% energy)">
-          <span class="inv-icon" aria-hidden="true">🍫</span>
-          <span class="inv-label">Snack</span>
+          <svg class="inv-svg" viewBox="0 0 28 28" aria-hidden="true">
+            <rect x="4" y="8" width="20" height="12" rx="3" fill="#c77d38" stroke="#0b0e13" stroke-width="2.2"/>
+            <rect x="8" y="8" width="12" height="12" fill="#e8a64a" stroke="#0b0e13" stroke-width="1.8"/>
+            <line x1="11" y1="14" x2="17" y2="14" stroke="#0b0e13" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+          <span class="inv-label">RATION</span>
           <span id="inv-snack" class="inv-count">0</span>
           <span class="eat-tag">EAT</span>
         </button>
