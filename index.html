@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Castaway Cove: First Night</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="game-shell">
+    <!-- Top HUD -->
+    <header class="hud-top" aria-label="Game status">
+      <div class="objective-card" aria-live="polite">
+        <div class="objective-header">
+          <span class="objective-badge">NEXT GOAL</span>
+          <div class="goal-pills" id="goal-pills" aria-label="Adventure progress">
+            <span class="goal-pill" data-goal="crate" title="Open the supply crate">1. Crate</span>
+            <span class="goal-pill" data-goal="rod" title="Craft a fishing rod">2. Rod</span>
+            <span class="goal-pill" data-goal="fish" title="Catch & cook 2 fish">3. Fish (0/2)</span>
+            <span class="goal-pill" data-goal="shelter" title="Build a shelter">4. Shelter</span>
+          </div>
+        </div>
+        <div id="objective-text" class="objective-text">Walk to the campsite and open the Supply Crate!</div>
+      </div>
+
+      <div class="status-cluster">
+        <!-- Hunger Meter -->
+        <div class="hunger-card" title="Keep your tummy happy! Eat your snack or cooked fish if you get hungry.">
+          <div class="hunger-label-row">
+            <span class="hunger-title">🍎 Tummy</span>
+            <span id="hunger-value" class="hunger-value">100%</span>
+          </div>
+          <div class="hunger-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hunger-bar-role">
+            <div id="hunger-bar-fill" class="hunger-bar-fill" style="width: 100%"></div>
+          </div>
+          <div id="hunger-hint" class="hunger-hint">Full &amp; speedy!</div>
+        </div>
+
+        <!-- Tools + Controls -->
+        <div class="tools-and-actions">
+          <div class="tools-row" aria-label="Tools">
+            <span id="tool-axe" class="tool-badge locked" title="Axe (found in Supply Crate)">🪓 Axe</span>
+            <span id="tool-rod" class="tool-badge locked" title="Fishing Rod (craft at Campsite)">🎣 Rod</span>
+          </div>
+          <div class="action-buttons">
+            <button id="btn-sound" class="icon-btn" type="button" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
+            <button id="btn-restart-hud" class="small-btn" type="button" title="Restart Game">↻ Restart</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Play Area -->
+    <main class="stage-wrap">
+      <div class="canvas-frame">
+        <canvas id="game-canvas" width="1120" height="660" aria-label="Castaway Cove island game world"></canvas>
+
+        <!-- On-screen Interaction Prompt -->
+        <div id="interact-prompt" class="interact-prompt hidden" aria-live="polite">
+          <span class="keycap">E</span>
+          <span id="interact-prompt-text">Open Supply Crate</span>
+        </div>
+
+        <!-- Friendly Toast Message Banner -->
+        <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+        <!-- Start Screen Overlay -->
+        <div id="start-screen" class="overlay-screen">
+          <div class="modal-card start-card">
+            <div class="title-ribbon">☀️ Island Survival Adventure</div>
+            <h1 class="game-title">Castaway Cove<span class="subtitle-line">First Night</span></h1>
+            <p class="story-blurb">
+              Your little seaplane sputtered out over the ocean, and you safely floated ashore onto sunny Castaway Cove!
+              Explore the island, gather supplies, catch and cook two fish, and build a cozy shelter before nightfall.
+            </p>
+
+            <div class="controls-grid" aria-label="Game controls">
+              <div class="control-item">
+                <div class="control-keys"><span class="keycap">W</span><span class="keycap">A</span><span class="keycap">S</span><span class="keycap">D</span> <span class="or-text">or</span> <span class="keycap">←↑↓→</span></div>
+                <div class="control-desc">Walk around the island</div>
+              </div>
+              <div class="control-item">
+                <div class="control-keys"><span class="keycap">E</span></div>
+                <div class="control-desc">Open, gather, craft, fish, cook &amp; build</div>
+              </div>
+              <div class="control-item">
+                <div class="control-keys"><span class="keycap">F</span> <span class="or-text">or click food</span></div>
+                <div class="control-desc">Eat a snack or cooked fish</div>
+              </div>
+            </div>
+
+            <div class="checklist-preview">
+              <span>📦 Open Crate</span>
+              <span>🎣 Craft Rod</span>
+              <span>🐟 Cook 2 Fish</span>
+              <span>🛖 Build Shelter</span>
+            </div>
+
+            <button id="btn-start" class="primary-btn" type="button">Start Adventure!</button>
+          </div>
+        </div>
+
+        <!-- Win Screen Overlay -->
+        <div id="win-screen" class="overlay-screen hidden">
+          <div class="modal-card win-card">
+            <div class="win-stars" aria-hidden="true">✨ 🌙 ✨</div>
+            <h2 class="win-title">You made it through your first night!</h2>
+            <p class="win-blurb">
+              The campfire is crackling, your cozy palm-leaf shelter is ready, and you have tasty grilled fish for dinner.
+              Amazing job, island explorer!
+            </p>
+            <div class="win-summary">
+              <div class="win-badge">📦 Supply Crate Opened</div>
+              <div class="win-badge">🎣 Fishing Rod Crafted</div>
+              <div class="win-badge">🍳 2 Fish Caught &amp; Cooked</div>
+              <div class="win-badge">🛖 Cozy Shelter Built</div>
+            </div>
+            <div class="win-actions">
+              <button id="btn-keep-exploring" class="secondary-btn" type="button">Keep Exploring</button>
+              <button id="btn-play-again" class="primary-btn" type="button">Play Again</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Inventory Bar -->
+    <footer class="hud-bottom" aria-label="Inventory">
+      <div class="inventory-bar">
+        <div class="inv-slot" title="Wood (from crate, driftwood &amp; marked trees)">
+          <span class="inv-icon" aria-hidden="true">🪵</span>
+          <span class="inv-label">Wood</span>
+          <span id="inv-wood" class="inv-count">0</span>
+        </div>
+        <div class="inv-slot" title="Palm Leaves (from leafy island plants)">
+          <span class="inv-icon" aria-hidden="true">🌿</span>
+          <span class="inv-label">Palm Leaves</span>
+          <span id="inv-leaves" class="inv-count">0</span>
+        </div>
+        <div class="inv-slot" title="Rope (found in the Supply Crate)">
+          <span class="inv-icon" aria-hidden="true">🪢</span>
+          <span class="inv-label">Rope</span>
+          <span id="inv-rope" class="inv-count">0</span>
+        </div>
+        <div class="inv-slot" title="Fresh Fish (catch at the lagoon, cook at the campfire)">
+          <span class="inv-icon" aria-hidden="true">🐟</span>
+          <span class="inv-label">Fish</span>
+          <span id="inv-fish" class="inv-count">0</span>
+        </div>
+        <button id="btn-eat-cooked" class="inv-slot inv-clickable" type="button" title="Click or press F to eat a Cooked Fish (+65% tummy)">
+          <span class="inv-icon" aria-hidden="true">🍖</span>
+          <span class="inv-label">Cooked Fish</span>
+          <span id="inv-cooked" class="inv-count">0</span>
+          <span class="eat-tag">Eat</span>
+        </button>
+        <button id="btn-eat-snack" class="inv-slot inv-clickable" type="button" title="Click or press F to eat your Snack (+45% tummy)">
+          <span class="inv-icon" aria-hidden="true">🍪</span>
+          <span class="inv-label">Snack</span>
+          <span id="inv-snack" class="inv-count">0</span>
+          <span class="eat-tag">Eat</span>
+        </button>
+      </div>
+    </footer>
+  </div>
+
+  <script src="audio.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
