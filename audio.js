@@ -1,4 +1,4 @@
-// Lightweight procedural Web Audio sound effects (no external audio files needed)
+// Procedural Web Audio sound effects for Castaway Cove (flight, storm, crash & island survival)
 (function () {
   class SoundFX {
     constructor() {
@@ -45,83 +45,147 @@
       osc.stop(now + duration + 0.02);
     }
 
+    noise(duration, volume = 0.15, filterFreq = 800, delay = 0) {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime + delay;
+      const bufferSize = Math.max(1, Math.floor(ctx.sampleRate * duration));
+      const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) {
+        data[i] = Math.random() * 2 - 1;
+      }
+
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = "lowpass";
+      filter.frequency.setValueAtTime(filterFreq, now);
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(volume, now + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start(now);
+      src.stop(now + duration + 0.02);
+    }
+
+    // Flight & Storm SFX
+    playTakeoff() {
+      this.tone(90, 0.9, "sawtooth", 0.08, 0, 165);
+      this.noise(0.8, 0.07, 600, 0);
+    }
+
+    playThunder() {
+      this.noise(0.55, 0.22, 420, 0);
+      this.tone(110, 0.4, "sawtooth", 0.12, 0.02, 42);
+    }
+
+    playEngineHit() {
+      this.noise(0.35, 0.2, 1100, 0);
+      this.tone(240, 0.16, "square", 0.14, 0, 85);
+      this.tone(880, 0.12, "square", 0.1, 0.14);
+      this.tone(660, 0.12, "square", 0.1, 0.28);
+    }
+
+    playWarningBeep() {
+      this.tone(840, 0.09, "square", 0.09, 0);
+      this.tone(640, 0.09, "square", 0.09, 0.12);
+    }
+
+    playCrashLanding() {
+      this.noise(0.9, 0.26, 520, 0);
+      this.tone(130, 0.55, "sawtooth", 0.18, 0, 34);
+      this.noise(0.5, 0.16, 1400, 0.12);
+    }
+
+    // Island Survival SFX
     playOpenCrate() {
-      this.tone(330, 0.12, "triangle", 0.15, 0);
-      this.tone(440, 0.14, "triangle", 0.15, 0.09);
-      this.tone(587, 0.22, "triangle", 0.16, 0.18);
+      this.tone(260, 0.1, "triangle", 0.15, 0);
+      this.tone(392, 0.12, "triangle", 0.15, 0.08);
+      this.tone(523, 0.2, "triangle", 0.16, 0.17);
     }
 
     playChop() {
-      this.tone(170, 0.09, "square", 0.12, 0, 70);
-      this.tone(240, 0.08, "triangle", 0.12, 0.04, 140);
+      this.noise(0.08, 0.16, 1200, 0);
+      this.tone(155, 0.09, "square", 0.12, 0, 62);
     }
 
     playLeaf() {
-      this.tone(520, 0.08, "sine", 0.1, 0, 760);
-      this.tone(660, 0.1, "sine", 0.09, 0.06, 880);
+      this.noise(0.12, 0.11, 2200, 0);
+      this.tone(480, 0.08, "sine", 0.08, 0.02, 700);
     }
 
     playCraft() {
-      this.tone(392, 0.12, "triangle", 0.14, 0);
-      this.tone(494, 0.12, "triangle", 0.14, 0.1);
-      this.tone(587, 0.14, "triangle", 0.15, 0.2);
-      this.tone(784, 0.24, "triangle", 0.16, 0.3);
+      this.tone(330, 0.11, "triangle", 0.14, 0);
+      this.tone(440, 0.11, "triangle", 0.14, 0.09);
+      this.tone(554, 0.13, "triangle", 0.15, 0.18);
+      this.tone(659, 0.24, "triangle", 0.16, 0.27);
     }
 
     playSplash() {
-      this.tone(360, 0.15, "sine", 0.12, 0, 140);
-      this.tone(260, 0.18, "triangle", 0.08, 0.05, 110);
+      this.noise(0.18, 0.13, 1400, 0);
+      this.tone(320, 0.14, "sine", 0.11, 0, 125);
     }
 
     playBite() {
-      this.tone(660, 0.09, "sine", 0.16, 0, 880);
-      this.tone(880, 0.14, "sine", 0.16, 0.1, 1046);
+      this.tone(620, 0.08, "triangle", 0.16, 0, 880);
+      this.tone(880, 0.13, "triangle", 0.16, 0.09, 1080);
     }
 
     playCatch() {
-      this.tone(523, 0.11, "triangle", 0.15, 0);
-      this.tone(659, 0.11, "triangle", 0.15, 0.09);
-      this.tone(784, 0.14, "triangle", 0.16, 0.18);
-      this.tone(1046, 0.24, "sine", 0.16, 0.28);
+      this.noise(0.16, 0.14, 1800, 0);
+      this.tone(440, 0.1, "triangle", 0.15, 0);
+      this.tone(587, 0.11, "triangle", 0.15, 0.09);
+      this.tone(880, 0.22, "sine", 0.16, 0.18);
     }
 
     playCookStart() {
-      this.tone(290, 0.12, "sine", 0.1, 0, 380);
+      this.noise(0.24, 0.09, 2600, 0);
+      this.tone(260, 0.12, "sine", 0.09, 0, 340);
     }
 
     playCookDone() {
-      this.tone(587, 0.12, "triangle", 0.15, 0);
-      this.tone(740, 0.12, "triangle", 0.15, 0.1);
-      this.tone(880, 0.26, "triangle", 0.16, 0.2);
+      this.tone(523, 0.11, "triangle", 0.14, 0);
+      this.tone(659, 0.11, "triangle", 0.14, 0.09);
+      this.tone(784, 0.24, "triangle", 0.16, 0.18);
     }
 
     playEat() {
-      this.tone(420, 0.07, "triangle", 0.12, 0, 560);
-      this.tone(520, 0.08, "triangle", 0.12, 0.09, 680);
+      this.tone(360, 0.07, "triangle", 0.12, 0, 490);
+      this.tone(460, 0.08, "triangle", 0.12, 0.09, 600);
     }
 
     playSharkBump() {
-      this.tone(260, 0.14, "sine", 0.16, 0, 140);
-      this.tone(180, 0.18, "triangle", 0.14, 0.08, 320);
+      this.noise(0.22, 0.18, 900, 0);
+      this.tone(180, 0.18, "sawtooth", 0.14, 0, 90);
+      this.tone(140, 0.18, "triangle", 0.12, 0.08, 220);
     }
 
     playBuild() {
-      this.tone(220, 0.08, "square", 0.09, 0, 150);
-      this.tone(260, 0.08, "square", 0.09, 0.16, 170);
+      this.noise(0.07, 0.15, 900, 0);
+      this.tone(190, 0.08, "square", 0.09, 0, 120);
+      this.noise(0.07, 0.15, 900, 0.16);
+      this.tone(240, 0.08, "square", 0.09, 0.16, 150);
       this.tone(330, 0.1, "triangle", 0.12, 0.32);
-      this.tone(523, 0.22, "triangle", 0.15, 0.46);
+      this.tone(523, 0.22, "triangle", 0.15, 0.45);
     }
 
     playWin() {
-      const notes = [523, 659, 784, 1046, 784, 1046];
+      const notes = [440, 554, 659, 880, 659, 880];
       const delays = [0, 0.12, 0.24, 0.36, 0.54, 0.68];
       notes.forEach((n, i) => {
-        this.tone(n, i === notes.length - 1 ? 0.45 : 0.16, "triangle", 0.16, delays[i]);
+        this.tone(n, i === notes.length - 1 ? 0.5 : 0.16, "triangle", 0.16, delays[i]);
       });
     }
 
     playHint() {
-      this.tone(310, 0.1, "sine", 0.09, 0, 260);
+      this.tone(280, 0.1, "sine", 0.09, 0, 220);
     }
   }
 

@@ -8,43 +8,43 @@
 </head>
 <body>
   <div id="app" class="game-shell">
-    <!-- Top HUD -->
-    <header class="hud-top" aria-label="Game status">
+    <!-- Top Tactical HUD -->
+    <header class="hud-top" aria-label="Mission status">
       <div class="objective-card" aria-live="polite">
         <div class="objective-header">
-          <span class="objective-badge">NEXT GOAL</span>
-          <div class="goal-pills" id="goal-pills" aria-label="Adventure progress">
-            <span class="goal-pill" data-goal="crate" title="Open the supply crate">1. Crate</span>
-            <span class="goal-pill" data-goal="rod" title="Craft a fishing rod">2. Rod</span>
-            <span class="goal-pill" data-goal="fish" title="Catch & cook 2 fish">3. Fish (0/2)</span>
-            <span class="goal-pill" data-goal="shelter" title="Build a shelter">4. Shelter</span>
+          <span class="objective-badge">OBJECTIVE</span>
+          <div class="goal-pills" id="goal-pills" aria-label="Survival checklist">
+            <span class="goal-pill" data-goal="crate" title="Open the supply crate">1. CRATE</span>
+            <span class="goal-pill" data-goal="rod" title="Craft a fishing rod">2. ROD</span>
+            <span class="goal-pill" data-goal="fish" title="Catch &amp; cook 2 fish">3. FISH (0/2)</span>
+            <span class="goal-pill" data-goal="shelter" title="Build a shelter">4. SHELTER</span>
           </div>
         </div>
-        <div id="objective-text" class="objective-text">Walk to the campsite and open the Supply Crate!</div>
+        <div id="objective-text" class="objective-text">Depart NYC and survive the Atlantic crossing.</div>
       </div>
 
       <div class="status-cluster">
-        <!-- Hunger Meter -->
-        <div class="hunger-card" title="Keep your tummy happy! Eat your snack or cooked fish if you get hungry.">
+        <!-- Energy / Hunger Meter -->
+        <div class="hunger-card" title="Watch your stamina! Eat rations or cooked fish to stay fast.">
           <div class="hunger-label-row">
-            <span class="hunger-title">🍎 Tummy</span>
+            <span class="hunger-title">⚡ ENERGY</span>
             <span id="hunger-value" class="hunger-value">100%</span>
           </div>
           <div class="hunger-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100" id="hunger-bar-role">
             <div id="hunger-bar-fill" class="hunger-bar-fill" style="width: 100%"></div>
           </div>
-          <div id="hunger-hint" class="hunger-hint">Full &amp; speedy!</div>
+          <div id="hunger-hint" class="hunger-hint">Full speed</div>
         </div>
 
-        <!-- Tools + Controls -->
+        <!-- Gear + Controls -->
         <div class="tools-and-actions">
-          <div class="tools-row" aria-label="Tools">
-            <span id="tool-axe" class="tool-badge locked" title="Axe (found in Supply Crate)">🪓 Axe</span>
-            <span id="tool-rod" class="tool-badge locked" title="Fishing Rod (craft at Campsite)">🎣 Rod</span>
+          <div class="tools-row" aria-label="Gear">
+            <span id="tool-axe" class="tool-badge locked" title="Survival Axe (in Supply Crate)">🪓 AXE</span>
+            <span id="tool-rod" class="tool-badge locked" title="Fishing Rod (craft at Campsite)">🎣 ROD</span>
           </div>
           <div class="action-buttons">
             <button id="btn-sound" class="icon-btn" type="button" title="Toggle Sound" aria-label="Toggle Sound">🔊</button>
-            <button id="btn-restart-hud" class="small-btn" type="button" title="Restart Game">↻ Restart</button>
+            <button id="btn-restart-hud" class="small-btn" type="button" title="Restart Mission">↻ RESTART</button>
           </div>
         </div>
       </div>
@@ -53,7 +53,10 @@
     <!-- Main Play Area -->
     <main class="stage-wrap">
       <div class="canvas-frame">
-        <canvas id="game-canvas" width="1120" height="660" aria-label="Castaway Cove island game world"></canvas>
+        <canvas id="game-canvas" width="1120" height="660" aria-label="Castaway Cove survival island"></canvas>
+
+        <!-- Flight Skip Button (only visible during flight interstitial) -->
+        <button id="btn-skip-flight" class="skip-flight-btn hidden" type="button">Skip Flight ⏭</button>
 
         <!-- On-screen Interaction Prompt -->
         <div id="interact-prompt" class="interact-prompt hidden" aria-live="polite">
@@ -61,59 +64,61 @@
           <span id="interact-prompt-text">Open Supply Crate</span>
         </div>
 
-        <!-- Friendly Toast Message Banner -->
+        <!-- Tactical Toast Message Banner -->
         <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
         <!-- Start Screen Overlay -->
         <div id="start-screen" class="overlay-screen">
           <div class="modal-card start-card">
-            <div class="title-ribbon">☀️ Island Survival Adventure</div>
-            <h1 class="game-title">Castaway Cove<span class="subtitle-line">First Night</span></h1>
+            <div class="title-ribbon">✈️ FLIGHT 407 // NYC → ATLANTIC</div>
+            <h1 class="game-title">CASTAWAY COVE<span class="subtitle-line">FIRST NIGHT</span></h1>
             <p class="story-blurb">
-              Your little seaplane sputtered out over the ocean, and you safely floated ashore onto sunny Castaway Cove!
-              Explore the island, gather supplies, catch and cook two fish, and build a cozy shelter before nightfall.
+              Take off from New York City into a gathering Atlantic storm. Dodge lightning, guide your crippled plane
+              onto the beach at Castaway Cove, and survive your first night on the island.
             </p>
 
             <div class="controls-grid" aria-label="Game controls">
               <div class="control-item">
                 <div class="control-keys"><span class="keycap">W</span><span class="keycap">A</span><span class="keycap">S</span><span class="keycap">D</span> <span class="or-text">or</span> <span class="keycap">←↑↓→</span></div>
-                <div class="control-desc">Walk around the island</div>
+                <div class="control-desc">Fly plane &amp; explore island</div>
               </div>
               <div class="control-item">
                 <div class="control-keys"><span class="keycap">E</span></div>
-                <div class="control-desc">Open, gather, craft, fish, cook &amp; build</div>
+                <div class="control-desc">Loot, chop, craft, fish (360° shore), cook &amp; build</div>
               </div>
               <div class="control-item">
                 <div class="control-keys"><span class="keycap">F</span> <span class="or-text">or click food</span></div>
-                <div class="control-desc">Eat a snack or cooked fish</div>
+                <div class="control-desc">Eat ration bar or cooked fish</div>
               </div>
             </div>
 
             <div class="checklist-preview">
+              <span>✈️ Survive the Flight</span>
               <span>📦 Open Crate</span>
               <span>🎣 Craft Rod</span>
               <span>🐟 Cook 2 Fish</span>
               <span>🛖 Build Shelter</span>
             </div>
 
-            <button id="btn-start" class="primary-btn" type="button">Start Adventure!</button>
+            <button id="btn-start" class="primary-btn" type="button">LAUNCH FROM NYC</button>
           </div>
         </div>
 
         <!-- Win Screen Overlay -->
         <div id="win-screen" class="overlay-screen hidden">
           <div class="modal-card win-card">
-            <div class="win-stars" aria-hidden="true">✨ 🌙 ✨</div>
+            <div class="win-stars" aria-hidden="true">🔥 🌙 ⭐</div>
             <h2 class="win-title">You made it through your first night!</h2>
             <p class="win-blurb">
-              The campfire is crackling, your cozy palm-leaf shelter is ready, and you have tasty grilled fish for dinner.
-              Amazing job, island explorer!
+              The storm has passed, your campfire burns bright beside the wreckage, your shelter is locked down, and
+              dinner is ready. Mission accomplished, survivor.
             </p>
             <div class="win-summary">
-              <div class="win-badge">📦 Supply Crate Opened</div>
+              <div class="win-badge">✈️ Survived Crash Landing</div>
+              <div class="win-badge">📦 Supply Crate Looted</div>
               <div class="win-badge">🎣 Fishing Rod Crafted</div>
-              <div class="win-badge">🍳 2 Fish Caught &amp; Cooked</div>
-              <div class="win-badge">🛖 Cozy Shelter Built</div>
+              <div class="win-badge">🔥 2 Fish Caught &amp; Cooked</div>
+              <div class="win-badge win-badge-wide">🛖 Island Shelter Built</div>
             </div>
             <div class="win-actions">
               <button id="btn-keep-exploring" class="secondary-btn" type="button">Keep Exploring</button>
@@ -124,7 +129,7 @@
       </div>
     </main>
 
-    <!-- Bottom Inventory Bar -->
+    <!-- Bottom Tactical Inventory Bar -->
     <footer class="hud-bottom" aria-label="Inventory">
       <div class="inventory-bar">
         <div class="inv-slot" title="Wood (from crate, driftwood &amp; marked trees)">
@@ -132,7 +137,7 @@
           <span class="inv-label">Wood</span>
           <span id="inv-wood" class="inv-count">0</span>
         </div>
-        <div class="inv-slot" title="Palm Leaves (from leafy island plants)">
+        <div class="inv-slot" title="Palm Leaves (from jungle plants)">
           <span class="inv-icon" aria-hidden="true">🌿</span>
           <span class="inv-label">Palm Leaves</span>
           <span id="inv-leaves" class="inv-count">0</span>
@@ -142,22 +147,22 @@
           <span class="inv-label">Rope</span>
           <span id="inv-rope" class="inv-count">0</span>
         </div>
-        <div class="inv-slot" title="Fresh Fish (catch at the lagoon, cook at the campfire)">
+        <div class="inv-slot" title="Raw Fish (fish anywhere along the island shore, cook at campfire)">
           <span class="inv-icon" aria-hidden="true">🐟</span>
           <span class="inv-label">Fish</span>
           <span id="inv-fish" class="inv-count">0</span>
         </div>
-        <button id="btn-eat-cooked" class="inv-slot inv-clickable" type="button" title="Click or press F to eat a Cooked Fish (+65% tummy)">
+        <button id="btn-eat-cooked" class="inv-slot inv-clickable" type="button" title="Click or press F to eat a Cooked Fish (+65% energy)">
           <span class="inv-icon" aria-hidden="true">🍖</span>
           <span class="inv-label">Cooked Fish</span>
           <span id="inv-cooked" class="inv-count">0</span>
-          <span class="eat-tag">Eat</span>
+          <span class="eat-tag">EAT</span>
         </button>
-        <button id="btn-eat-snack" class="inv-slot inv-clickable" type="button" title="Click or press F to eat your Snack (+45% tummy)">
-          <span class="inv-icon" aria-hidden="true">🍪</span>
+        <button id="btn-eat-snack" class="inv-slot inv-clickable" type="button" title="Click or press F to eat your Ration Snack (+45% energy)">
+          <span class="inv-icon" aria-hidden="true">🍫</span>
           <span class="inv-label">Snack</span>
           <span id="inv-snack" class="inv-count">0</span>
-          <span class="eat-tag">Eat</span>
+          <span class="eat-tag">EAT</span>
         </button>
       </div>
     </footer>
